@@ -1,0 +1,19 @@
+# Binaries
+/marathon
+/bin/
+*.exe
+
+# Go
+*.test
+*.out
+
+# Frontend
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Local
+*.log
+.DS_Store
+.claude/
+scratchpad/
