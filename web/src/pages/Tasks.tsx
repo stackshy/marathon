@@ -78,7 +78,7 @@ export function Tasks({ onOpenRun, onNew }: { onOpenRun: (runId: number) => void
                         <span className={`pill ${t.target_driver === "mysql" ? "mysql" : "pg"}`}>{t.target_driver || "postgres"}</span>
                         <span className="pill">{t.operation_type === "http" ? "http callback" : "sql"}</span>
                         <span>{t.source_table} · batch {fmt(t.batch_size)}</span>
-                        <span>· {t.rate_per_sec ? `${fmt(t.rate_per_sec)}/s` : "max rate"}</span>
+                        <span>· {t.adaptive ? `auto ≤ ${t.rate_per_sec ? fmt(t.rate_per_sec) : "50k"}/s` : t.rate_per_sec ? `${fmt(t.rate_per_sec)}/s` : "max rate"}</span>
                         {t.schedule_seconds > 0 && <span>· ⟳ every {t.schedule_seconds}s</span>}
                       </div>
                     </div>

@@ -19,6 +19,7 @@ export interface Task {
   operation_sql: string;
   operation_url: string;
   rate_per_sec: number;
+  adaptive: boolean;
   schedule_seconds: number;
   created_at: string;
 }
