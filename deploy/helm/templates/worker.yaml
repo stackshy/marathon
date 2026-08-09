@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-worker
+  labels: { app: marathon, component: worker }
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels: { app: marathon, component: worker }
+  template:
+    metadata:
+      labels: { app: marathon, component: worker }
+    spec:
+      # Workers are stateless: a killed pod's in-flight leases are reaped by the
+      # control-plane monitor and reclaimed by the survivors.
+      containers:
+        - name: worker
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["worker"]
+          env:
+            - { name: MARATHON_CONTROL_DSN, value: "{{ .Values.controlStore.dsn }}" }
+            - { name: REDIS_ADDR, value: "{{ .Values.redis.addr }}" }
+            - name: WORKER_ID
+              valueFrom:
+                fieldRef: { fieldPath: metadata.name }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
