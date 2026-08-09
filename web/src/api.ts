@@ -31,6 +31,7 @@ export const api = {
 
   startRun: (taskId: number) =>
     call<Run>(`/tasks/${taskId}/runs`, { method: "POST" }),
+  listRuns: (taskId: number) => call<Run[]>(`/tasks/${taskId}/runs`),
   getRun: (id: number) => call<Run>(`/runs/${id}`),
   control: (id: number, action: "pause" | "resume" | "kill") =>
     call<Run>(`/runs/${id}`, {

@@ -231,6 +231,20 @@ a { color: var(--accent); text-decoration: none; }
 .empty { padding: 60px 40px; text-align: center; color: var(--faint); }
 .empty .big { font-size: 30px; margin-bottom: 12px; color: var(--line-2); }
 
+.runs-strip { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.runline {
+  display: flex; align-items: center; gap: 12px; padding: 9px 10px; margin: 0 -10px;
+  border-radius: 8px; cursor: pointer; transition: background .12s;
+}
+.runline:hover { background: var(--paper-2); }
+.runline:hover .rgo { color: var(--accent); }
+.runline .rid { font-family: var(--mono); font-size: 12px; color: var(--faint); min-width: 34px; }
+.runline .rprog { font-size: 12px; color: var(--ink-2); min-width: 150px; }
+.runline .minitrack { flex: 1; max-width: 220px; height: 4px; background: var(--paper-2); border-radius: 999px; overflow: hidden; }
+.runline .minitrack > div { height: 100%; background: var(--accent); border-radius: inherit; transition: width .4s; }
+.runline .rwhen { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; margin-left: auto; }
+.runline .rgo { font-size: 12px; color: var(--faint); font-weight: 600; }
+
 /* ---------- run console -------------------------------------------------- */
 .run-hero .pct { display: flex; align-items: baseline; gap: 4px; margin-bottom: 14px; }
 .run-hero .pct b { font-family: var(--mono); font-size: 52px; font-weight: 600; letter-spacing: -2px; line-height: 1; }

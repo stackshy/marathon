@@ -73,8 +73,10 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
   };
 
   if (!run) return <div className="content">Loading run {runId}…</div>;
+  const q = Array.isArray(quarantine) ? quarantine : [];
+  const ev = Array.isArray(events) ? events : [];
   const active = run.state === "running" || run.state === "paused";
-  const pct = Math.max(0, Math.min(100, run.percent));
+  const pct = Math.max(0, Math.min(100, Number(run.percent) || 0));
   const eta =
     run.state === "running" && rate > 0 && run.rows_total > 0
       ? `${Math.max(0, Math.round((run.rows_total - run.rows_processed) / rate))}s`
@@ -135,15 +137,15 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
             <div className="panel-head">
               <h3>Quarantine</h3>
               <div className="spacer" />
-              <span className="count-chip">{quarantine.length}</span>
+              <span className="count-chip">{q.length}</span>
             </div>
-            {quarantine.length === 0 ? (
+            {q.length === 0 ? (
               <p style={{ color: "var(--faint)", margin: 0, fontSize: 13 }}>No failed rows.</p>
             ) : (
               <>
                 <button className="btn block" style={{ marginBottom: 12 }} onClick={retry}>Retry pending rows</button>
                 <div style={{ maxHeight: 240, overflowY: "auto" }}>
-                  {quarantine.map((q) => (
+                  {q.map((q) => (
                     <div className="qrow" key={q.id}>
                       <span className="mono">{q.row_key}</span>
                       <span className={`pill ${q.retry_state}`}>{q.retry_state}</span>
@@ -160,11 +162,11 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
           <div className="panel-head">
             <h3>Audit trail</h3>
             <div className="spacer" />
-            <span className="count-chip">{events.length}</span>
+            <span className="count-chip">{ev.length}</span>
           </div>
           <div className="timeline">
-            {events.length === 0 && <p style={{ color: "var(--faint)", margin: 0, fontSize: 13 }}>No events yet.</p>}
-            {events.map((e) => (
+            {ev.length === 0 && <p style={{ color: "var(--faint)", margin: 0, fontSize: 13 }}>No events yet.</p>}
+            {ev.map((e) => (
               <div className="evrow" key={e.id}>
                 <span className="ev-actor">{e.actor}</span>
                 <span className="ev-name">{e.event}</span>
