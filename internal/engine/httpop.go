@@ -86,8 +86,21 @@ func applyHTTPBatch(
 	}
 
 	var cr callbackResponse
-	if err := json.Unmarshal(payload, &cr); err != nil {
-		return 0, fmt.Errorf("decode callback response: %w", err)
+
+	// A 2xx with a body we can't parse into per-row results is a contract
+	// violation. We must NOT silently claim all rows succeeded (that would mask
+	// data never being applied), and we should NOT fail the whole run over one
+	// bad response. Quarantine the batch's rows so the operator sees it and can
+	// retry once the callback is fixed. Same for an empty results list.
+	if err := json.Unmarshal(payload, &cr); err != nil || len(cr.Results) == 0 {
+		reason := "callback returned no per-row results (expected {\"results\":[{\"row_key\":...,\"ok\":...}]})"
+		if err != nil {
+			reason = "callback response was not valid JSON: " + err.Error()
+		}
+
+		quarantineBatch(ctx, quarantine, control, runID, b, reason, log)
+
+		return 0, nil
 	}
 
 	var affected, failed int64
@@ -104,16 +117,23 @@ func applyHTTPBatch(
 		}
 	}
 
-	// Rows the service never mentioned count as applied (fire-and-forget rows).
-	if len(cr.Results) == 0 {
-		affected = int64(len(rows))
-	}
-
 	if failed > 0 {
 		log.Infof("run %d: batch [%v, %v] callback quarantined %d/%d rows", runID, b.Lo, b.Hi, failed, len(rows))
 	}
 
 	return affected, nil
+}
+
+// quarantineBatch quarantines every row in a batch with the same reason.
+func quarantineBatch(ctx context.Context, quarantine store.QuarantineStore, control store.DB, runID int64, b batch.Bounds, reason string, log store.Logger) {
+	for _, key := range b.Keys {
+		enc, _ := batch.Encode(key)
+		if qErr := quarantine.Add(ctx, control, runID, enc, reason); qErr != nil {
+			log.Errorf("run %d: quarantine write failed: %v", runID, qErr)
+		}
+	}
+
+	log.Infof("run %d: batch [%v, %v] callback response unusable, quarantined %d rows: %s", runID, b.Lo, b.Hi, len(b.Keys), reason)
 }
 
 // fetchRows loads full rows for the given cursor keys as JSON-ready maps. Each
