@@ -12,8 +12,13 @@ type View =
 
 type Theme = "light" | "dark";
 
+function initialView(): View {
+  const r = new URLSearchParams(location.search).get("run");
+  return r ? { name: "run", runId: Number(r) } : { name: "tasks" };
+}
+
 export function App() {
-  const [view, setView] = useState<View>({ name: "tasks" });
+  const [view, setView] = useState<View>(initialView);
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem("marathon-theme") as Theme) || "light");
 
   useEffect(() => {
