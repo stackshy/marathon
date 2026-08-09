@@ -15,11 +15,11 @@ type TaskStore struct{}
 func (TaskStore) Create(ctx context.Context, db DB, t *models.Task) error {
 	err := db.QueryRowContext(ctx, `
 		INSERT INTO tasks (name, connection_id, target_driver, target_dsn, source_table, cursor_column, row_filter,
-		                   batch_size, operation_type, operation_sql, operation_url, rate_per_sec, schedule_seconds)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		                   batch_size, operation_type, operation_sql, operation_url, rate_per_sec, schedule_seconds, adaptive)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		RETURNING id, created_at`,
 		t.Name, t.ConnectionID, t.TargetDriver, t.TargetDSN, t.SourceTable, t.CursorColumn, t.RowFilter,
-		t.BatchSize, t.OperationType, t.OperationSQL, t.OperationURL, t.RatePerSec, t.ScheduleSeconds,
+		t.BatchSize, t.OperationType, t.OperationSQL, t.OperationURL, t.RatePerSec, t.ScheduleSeconds, t.Adaptive,
 	).Scan(&t.ID, &t.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("create task: %w", err)
@@ -55,10 +55,10 @@ func (TaskStore) Get(ctx context.Context, db DB, id int64) (models.Task, error) 
 
 	err := db.QueryRowContext(ctx, `
 		SELECT id, name, connection_id, target_driver, target_dsn, source_table, cursor_column, row_filter,
-		       batch_size, operation_type, operation_sql, operation_url, rate_per_sec, schedule_seconds, created_at
+		       batch_size, operation_type, operation_sql, operation_url, rate_per_sec, schedule_seconds, adaptive, created_at
 		FROM tasks WHERE id = $1`, id,
 	).Scan(&t.ID, &t.Name, &t.ConnectionID, &t.TargetDriver, &t.TargetDSN, &t.SourceTable, &t.CursorColumn, &t.RowFilter,
-		&t.BatchSize, &t.OperationType, &t.OperationSQL, &t.OperationURL, &t.RatePerSec, &t.ScheduleSeconds, &t.CreatedAt)
+		&t.BatchSize, &t.OperationType, &t.OperationSQL, &t.OperationURL, &t.RatePerSec, &t.ScheduleSeconds, &t.Adaptive, &t.CreatedAt)
 	if err != nil {
 		return models.Task{}, fmt.Errorf("get task %d: %w", id, err)
 	}
@@ -69,7 +69,7 @@ func (TaskStore) Get(ctx context.Context, db DB, id int64) (models.Task, error) 
 func (TaskStore) List(ctx context.Context, db DB) ([]models.Task, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT id, name, connection_id, target_driver, target_dsn, source_table, cursor_column, row_filter,
-		       batch_size, operation_type, operation_sql, operation_url, rate_per_sec, schedule_seconds, created_at
+		       batch_size, operation_type, operation_sql, operation_url, rate_per_sec, schedule_seconds, adaptive, created_at
 		FROM tasks ORDER BY id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list tasks: %w", err)
@@ -83,7 +83,7 @@ func (TaskStore) List(ctx context.Context, db DB) ([]models.Task, error) {
 
 		if err := rows.Scan(&t.ID, &t.Name, &t.ConnectionID, &t.TargetDriver, &t.TargetDSN, &t.SourceTable, &t.CursorColumn,
 			&t.RowFilter, &t.BatchSize, &t.OperationType, &t.OperationSQL, &t.OperationURL,
-			&t.RatePerSec, &t.ScheduleSeconds, &t.CreatedAt); err != nil {
+			&t.RatePerSec, &t.ScheduleSeconds, &t.Adaptive, &t.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan task: %w", err)
 		}
 

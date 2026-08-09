@@ -35,6 +35,10 @@ type Task struct {
 	OperationSQL  string    `json:"operation_sql"`
 	OperationURL  string    `json:"operation_url"`
 	RatePerSec    int       `json:"rate_per_sec"`
+	// Adaptive enables the AIMD auto-throttle: the worker watches the target
+	// database's latency and adjusts the rate automatically, backing off when
+	// the DB is under load. rate_per_sec then acts as the ceiling.
+	Adaptive bool `json:"adaptive"`
 	// ScheduleSeconds > 0 makes the task recurring: the scheduler starts a new
 	// run every N seconds (skipping ticks while a run is still active). 0 = manual.
 	ScheduleSeconds int       `json:"schedule_seconds"`
