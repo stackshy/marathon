@@ -17,3 +17,6 @@ web/.vite/
 .DS_Store
 .claude/
 scratchpad/
+
+# TS build info
+*.tsbuildinfo
