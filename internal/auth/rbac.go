@@ -81,10 +81,12 @@ func requiredRole(method string) Role {
 }
 
 // openPaths bypass auth entirely: health/observability probes and the static
-// dashboard assets (the dashboard's API calls still enforce RBAC).
+// dashboard assets (the dashboard's API calls still enforce RBAC). The /app
+// match is boundary-anchored so unrelated paths like "/apple" or a traversal
+// like "/app/../tasks" don't slip past auth.
 func openPath(path string) bool {
 	return strings.HasPrefix(path, "/.well-known/") ||
-		strings.HasPrefix(path, "/app") ||
+		path == "/app" || strings.HasPrefix(path, "/app/") ||
 		path == "/" || path == "/health" || path == "/metrics" || path == "/favicon.ico"
 }
 
