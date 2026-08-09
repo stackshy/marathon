@@ -104,6 +104,12 @@ func controlSchema(t *testing.T, db *sql.DB) {
 		t.Fatalf("control alter: %v", err)
 	}
 
+	// Partial unique index: at most one active run per task (matches migration 012).
+	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS runs_one_active_per_task
+		ON runs (task_id) WHERE state IN ('queued','running','paused')`); err != nil {
+		t.Fatalf("control unique index: %v", err)
+	}
+
 	// Clean slate. TRUNCATE ... CASCADE resets identities too.
 	if _, err := db.Exec(`TRUNCATE run_events, quarantined_rows, checkpoints, runs, tasks, connections RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate control: %v", err)

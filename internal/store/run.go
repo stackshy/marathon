@@ -3,11 +3,17 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
 	"marathon/internal/models"
 )
+
+// ErrActiveRunExists is returned by Create when the task already has an active
+// run — the partial unique index runs_one_active_per_task rejected the insert.
+// This is the atomic backstop for the check-then-insert race.
+var ErrActiveRunExists = errors.New("task already has an active run")
 
 type RunStore struct{}
 
@@ -46,6 +52,12 @@ func (RunStore) Create(ctx context.Context, db DB, taskID int64) (models.Run, er
 
 	r, err := scanRun(row)
 	if err != nil {
+		// The partial unique index fires when another active run exists. Detect
+		// it by the index name (portable across pq/pgx error shapes).
+		if strings.Contains(err.Error(), "runs_one_active_per_task") {
+			return models.Run{}, ErrActiveRunExists
+		}
+
 		return models.Run{}, fmt.Errorf("create run: %w", err)
 	}
 
@@ -117,6 +129,17 @@ func (RunStore) SetState(ctx context.Context, db DB, id int64, to models.RunStat
 
 	if n == 0 {
 		return fmt.Errorf("%w: run %d cannot enter %s from its current state", models.ErrInvalidTransition, id, to)
+	}
+
+	return nil
+}
+
+// SetError records the latest error on a run without changing its state (used
+// by fleet workers so the monitor can surface why a run is failing).
+func (RunStore) SetError(ctx context.Context, db DB, id int64, msg string) error {
+	_, err := db.ExecContext(ctx, `UPDATE runs SET error = $1 WHERE id = $2`, msg, id)
+	if err != nil {
+		return fmt.Errorf("set run %d error: %w", id, err)
 	}
 
 	return nil
