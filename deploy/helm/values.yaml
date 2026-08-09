@@ -1,0 +1,32 @@
+# Fleet-mode deployment: one control-plane Deployment + an autoscaled worker
+# Deployment, sharing Postgres (control store) and Redis (coordination).
+image:
+  repository: marathon
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+server:
+  replicas: 2
+  port: 8000
+
+worker:
+  replicas: 3
+  # Scale this up to process runs faster; workers coordinate via Redis and
+  # recover each other's leases automatically.
+
+controlStore:
+  dsn: "postgres://marathon:marathon@marathon-postgres:5432/marathon?sslmode=disable"
+
+redis:
+  addr: "marathon-redis:6379"
+
+# RBAC: set to "key:role,..." to require API keys. Empty = open (dev only).
+apiKeys: ""
+
+resources:
+  requests:
+    cpu: "250m"
+    memory: "256Mi"
+  limits:
+    cpu: "1"
+    memory: "512Mi"
