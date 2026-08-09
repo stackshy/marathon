@@ -5,9 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MARATHON — data operations control</title>
     <script>
-      // Apply saved theme before paint to avoid a flash.
+      // Apply theme before paint to avoid a flash (URL ?theme= wins, then saved).
       try {
-        document.documentElement.dataset.theme = localStorage.getItem("marathon-theme") || "light";
+        var p = new URLSearchParams(location.search).get("theme");
+        document.documentElement.dataset.theme = p || localStorage.getItem("marathon-theme") || "light";
       } catch (e) {}
     </script>
   </head>

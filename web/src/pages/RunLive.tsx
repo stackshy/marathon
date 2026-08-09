@@ -19,7 +19,30 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
   const [quarantine, setQuarantine] = useState<QuarantinedRow[]>([]);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [notice, setNotice] = useState("");
+  const [speed, setSpeed] = useState<number | null>(null);
+  const [speedMax, setSpeedMax] = useState(100000);
   const last = useRef<{ t: number; processed: number } | null>(null);
+  const speedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // Load the task's current throttle to initialize the slider.
+  useEffect(() => {
+    if (!run) return;
+    api.getTask(run.task_id)
+      .then((t) => {
+        setSpeed(t.rate_per_sec);
+        setSpeedMax(Math.max(100000, (t.rate_per_sec || 0) * 2));
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run?.task_id]);
+
+  const onSpeed = (v: number) => {
+    setSpeed(v);
+    if (speedTimer.current) clearTimeout(speedTimer.current);
+    speedTimer.current = setTimeout(() => {
+      api.setSpeed(runId, v).catch((e) => setNotice((e as Error).message));
+    }, 250);
+  };
 
   useEffect(() => {
     api.getRun(runId).then(setRun).catch(() => {});
@@ -115,6 +138,24 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
               <div className="cap"><span className="l">Throughput</span><span className="r tnum">{fmt(Math.round(rate))} rows/s</span></div>
               <AreaChart data={history} />
             </div>
+
+            {active && speed !== null && (
+              <div className="speed">
+                <div className="cap">
+                  <span className="l">Throttle</span>
+                  <span className="r tnum">{speed === 0 ? "Max (unthrottled)" : `${fmt(speed)} rows/s`}</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={speedMax}
+                  step={500}
+                  value={speed}
+                  onChange={(e) => onSpeed(Number(e.target.value))}
+                  aria-label="Throttle rate"
+                />
+              </div>
+            )}
 
             <div className="controls">
               {active && (
