@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  go:
+    name: Go build & unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go build ./...
+      - run: go vet ./...
+      # Integration tests skip automatically when no databases are present.
+      - run: go test ./... -count=1
+
+  web:
+    name: Dashboard build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - working-directory: web
+        run: npm ci
+      - working-directory: web
+        run: npm run build
+
+  integration:
+    name: Integration tests (Postgres + MySQL + Redis)
+    runs-on: ubuntu-latest
+    services:
+      control-db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: marathon
+          POSTGRES_PASSWORD: marathon
+          POSTGRES_DB: marathon
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U marathon"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+      target-db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: demo
+          POSTGRES_PASSWORD: demo
+          POSTGRES_DB: demo
+        ports: ["5434:5432"]
+        options: >-
+          --health-cmd "pg_isready -U demo"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports: ["6380:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+      target-mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: demo
+          MYSQL_DATABASE: demo
+          MYSQL_USER: demo
+          MYSQL_PASSWORD: demo
+        ports: ["3307:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost -pdemo"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run integration tests
+        run: go test ./internal/engine/ ./internal/coord/ -run 'Integration|Lease|Plan' -count=1 -v

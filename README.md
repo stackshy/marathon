@@ -1,5 +1,7 @@
 # Marathon
 
+[![CI](https://github.com/stackshy/marathon/actions/workflows/ci.yml/badge.svg)](https://github.com/stackshy/marathon/actions/workflows/ci.yml)
+
 Run big data changes on a live database without writing a throwaway script.
 
 Sooner or later you have to backfill a column across millions of rows, repair
