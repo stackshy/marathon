@@ -13,6 +13,7 @@ import (
 	gofrhttp "gofr.dev/pkg/gofr/http"
 
 	"marathon/internal/engine/batch"
+	"marathon/internal/handler/apierr"
 	"marathon/internal/store"
 )
 
@@ -41,7 +42,12 @@ func (h *Handler) Create(ctx *gofr.Context) (any, error) {
 		return nil, gofrhttp.ErrorInvalidParam{Params: []string{"name, driver (postgres|mysql), dsn"}}
 	}
 
-	return h.conns.Create(ctx, ctx.SQL, req.Name, req.Driver, req.DSN)
+	conn, err := h.conns.Create(ctx, ctx.SQL, req.Name, req.Driver, req.DSN)
+	if err != nil {
+		return nil, apierr.Map(err, "connection", req.Name)
+	}
+
+	return conn, nil
 }
 
 // List handles GET /connections.
@@ -57,7 +63,7 @@ func (h *Handler) Delete(ctx *gofr.Context) (any, error) {
 	}
 
 	if err := h.conns.Delete(ctx, ctx.SQL, id); err != nil {
-		return nil, err
+		return nil, apierr.Map(err, "connection", ctx.PathParam("id"))
 	}
 
 	return map[string]bool{"deleted": true}, nil
@@ -72,7 +78,7 @@ func (h *Handler) Test(ctx *gofr.Context) (any, error) {
 
 	driver, dsn, err := h.conns.Resolve(ctx, ctx.SQL, id)
 	if err != nil {
-		return nil, err
+		return nil, apierr.Map(err, "connection", ctx.PathParam("id"))
 	}
 
 	return probe(batch.DialectFor(driver).DriverName(), dsn), nil

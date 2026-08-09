@@ -8,6 +8,7 @@ import (
 	"gofr.dev/pkg/gofr"
 	gofrhttp "gofr.dev/pkg/gofr/http"
 
+	"marathon/internal/handler/apierr"
 	"marathon/internal/models"
 	"marathon/internal/service/dryrun"
 	"marathon/internal/store"
@@ -33,7 +34,7 @@ func (h *Handler) Create(ctx *gofr.Context) (any, error) {
 	}
 
 	if err := h.tasks.Create(ctx, ctx.SQL, &t); err != nil {
-		return nil, err
+		return nil, apierr.Map(err, "task", t.Name)
 	}
 
 	return t, nil
@@ -49,7 +50,12 @@ func (h *Handler) Get(ctx *gofr.Context) (any, error) {
 		return nil, gofrhttp.ErrorInvalidParam{Params: []string{"id"}}
 	}
 
-	return h.tasks.Get(ctx, ctx.SQL, id)
+	task, err := h.tasks.Get(ctx, ctx.SQL, id)
+	if err != nil {
+		return nil, apierr.Map(err, "task", ctx.PathParam("id"))
+	}
+
+	return task, nil
 }
 
 // DryRun analyzes a task without writing to the target (POST /tasks/{id}/dry-run).
@@ -61,11 +67,11 @@ func (h *Handler) DryRun(ctx *gofr.Context) (any, error) {
 
 	task, err := h.tasks.Get(ctx, ctx.SQL, id)
 	if err != nil {
-		return nil, err
+		return nil, apierr.Map(err, "task", ctx.PathParam("id"))
 	}
 
 	if err := (store.ConnectionStore{}).ResolveInto(ctx, ctx.SQL, &task); err != nil {
-		return nil, err
+		return nil, apierr.Map(err, "connection", "")
 	}
 
 	return dryrun.Analyze(ctx, task)
