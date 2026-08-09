@@ -1,6 +1,14 @@
+export interface Connection {
+  id: number;
+  name: string;
+  driver: string; // "postgres" | "mysql"
+  created_at: string;
+}
+
 export interface Task {
   id: number;
   name: string;
+  connection_id: number | null;
   target_driver: string; // "postgres" | "mysql"
   target_dsn: string;
   source_table: string;
