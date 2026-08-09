@@ -8,9 +8,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
-
+	"marathon/internal/engine"
 	"marathon/internal/engine/batch"
 	"marathon/internal/models"
 )
@@ -36,20 +36,28 @@ type Sample struct {
 func Analyze(ctx context.Context, task models.Task) (Report, error) {
 	dialect := batch.DialectFor(task.TargetDriver)
 
-	db, err := sql.Open(dialect.DriverName(), task.TargetDSN)
+	db, err := engine.OpenTarget(dialect.DriverName(), task.TargetDSN)
 	if err != nil {
 		return Report{}, fmt.Errorf("open target: %w", err)
 	}
 	defer db.Close()
 
-	if err := db.PingContext(ctx); err != nil {
+	pingCtx, cancelPing := context.WithTimeout(ctx, 10*time.Second)
+	err = db.PingContext(pingCtx)
+	cancelPing()
+	if err != nil {
 		return Report{}, fmt.Errorf("connect to target: %w", err)
 	}
 
 	src := batch.Source{Table: task.SourceTable, CursorColumn: task.CursorColumn, Filter: task.RowFilter, Dialect: dialect}
 
 	var rep Report
-	if err := db.QueryRowContext(ctx, batch.CountQuery(src)).Scan(&rep.PlannedRows); err != nil {
+
+	// Bound the count so dry-run on a huge table can't hang the request.
+	countCtx, cancelCount := context.WithTimeout(ctx, 5*time.Minute)
+	err = db.QueryRowContext(countCtx, batch.CountQuery(src)).Scan(&rep.PlannedRows)
+	cancelCount()
+	if err != nil {
 		return Report{}, fmt.Errorf("count planned rows: %w", err)
 	}
 

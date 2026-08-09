@@ -83,6 +83,25 @@ func (w *LeaseWorker) refreshRate(ctx context.Context) {
 	w.bucket.SetRate(rate)
 }
 
+// heartbeatLoop refreshes the lease's liveness on a fixed interval until ctx is
+// canceled (lease done, worker stopping, or run killed). Runs in its own
+// goroutine so batch duration can never starve heartbeats.
+func (w *LeaseWorker) heartbeatLoop(ctx context.Context, lease coord.Lease) {
+	t := time.NewTicker(leaseHeartbeatEvery)
+	defer t.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := w.queue.Heartbeat(context.Background(), lease, nowMillis()); err != nil {
+				w.log.Errorf("run %d: heartbeat failed: %v", w.runID, err)
+			}
+		}
+	}
+}
+
 // tune samples target latency (rate-limited) and steers the bucket rate via the
 // AIMD controller. No-op unless the task opts into adaptive throttling.
 func (w *LeaseWorker) tune(ctx context.Context, target *sql.DB) {
@@ -109,15 +128,18 @@ func (w *LeaseWorker) WithProgress(fn ProgressFunc) *LeaseWorker {
 func (w *LeaseWorker) Run(ctx context.Context) error {
 	dialect := batch.DialectFor(w.task.TargetDriver)
 
-	target, err := sql.Open(dialect.DriverName(), w.task.TargetDSN)
+	target, err := openTarget(dialect.DriverName(), w.task.TargetDSN)
 	if err != nil {
 		return fmt.Errorf("open target: %w", err)
 	}
 	defer target.Close()
 
-	if err := target.PingContext(ctx); err != nil {
+	pingCtx, cancelPing := withTimeout(ctx, 10*time.Second)
+	if err := target.PingContext(pingCtx); err != nil {
+		cancelPing()
 		return fmt.Errorf("connect target: %w", err)
 	}
+	cancelPing()
 
 	for {
 		if ctx.Err() != nil {
@@ -169,7 +191,21 @@ func (w *LeaseWorker) Run(ctx context.Context) error {
 		w.refreshRate(ctx) // pick up any live speed change before this lease
 
 		if err := w.processLease(ctx, target, lease); err != nil {
-			// Leave the lease in processing; the reaper will requeue it.
+			if ctx.Err() != nil {
+				return ctx.Err() // killed/shutdown — leave lease for the reaper
+			}
+
+			// The lease failed (e.g. target unreachable). Requeue it (bumping the
+			// failure counter) and record the error so the monitor can fail the
+			// run if failures pile up with no progress.
+			if rqErr := w.queue.Requeue(ctx, lease); rqErr != nil {
+				w.log.Errorf("run %d: requeue failed lease: %v", w.runID, rqErr)
+			}
+
+			if seErr := w.runs.SetError(ctx, w.db, w.runID, err.Error()); seErr != nil {
+				w.log.Errorf("run %d: record lease error: %v", w.runID, seErr)
+			}
+
 			return err
 		}
 
@@ -191,9 +227,17 @@ func (w *LeaseWorker) processLease(ctx context.Context, target *sql.DB, lease co
 
 	src := batch.Source{Table: w.task.SourceTable, CursorColumn: w.task.CursorColumn, Filter: rangeFilter, Dialect: dialect}
 
-	var after any
+	// Heartbeat on a background ticker, independent of batch duration. Without
+	// this, a batch slower than the reap cutoff (throttled rate, slow target)
+	// would let the monitor falsely reap this still-alive lease and hand it to
+	// another worker → duplicate processing. The ticker keeps the lease alive
+	// for as long as this goroutine runs.
+	beatCtx, stopBeat := context.WithCancel(ctx)
+	defer stopBeat()
 
-	lastBeat := time.Now()
+	go w.heartbeatLoop(beatCtx, lease)
+
+	var after any
 
 	for {
 		if ctx.Err() != nil {
@@ -206,16 +250,21 @@ func (w *LeaseWorker) processLease(ctx context.Context, target *sql.DB, lease co
 			return err
 		}
 
-		b, err := batch.NextBounds(ctx, target, src, after, w.task.BatchSize)
+		batchCtx, cancelBatch := withTimeout(ctx, batchQueryTimeout)
+
+		b, err := batch.NextBounds(batchCtx, target, src, after, w.task.BatchSize)
 		if err != nil {
+			cancelBatch()
 			return err
 		}
 
 		if b.Count == 0 {
+			cancelBatch()
 			return nil
 		}
 
-		affected, err := applyBatch(ctx, target, w.task, b, w.quarantine, w.db, w.runID, w.log)
+		affected, err := applyBatch(batchCtx, target, w.task, b, w.quarantine, w.db, w.runID, w.log)
+		cancelBatch()
 		if err != nil {
 			return err
 		}
@@ -223,14 +272,6 @@ func (w *LeaseWorker) processLease(ctx context.Context, target *sql.DB, lease co
 		cursor, _ := batch.Encode(b.Hi)
 		if err := w.runs.Progress(ctx, w.db, w.runID, cursor, int64(b.Count), affected); err != nil {
 			return err
-		}
-
-		if time.Since(lastBeat) >= leaseHeartbeatEvery {
-			if err := w.queue.Heartbeat(ctx, lease, nowMillis()); err != nil {
-				w.log.Errorf("run %d: heartbeat failed: %v", w.runID, err)
-			}
-
-			lastBeat = time.Now()
 		}
 
 		w.emitSnapshot(ctx, b.Count)
