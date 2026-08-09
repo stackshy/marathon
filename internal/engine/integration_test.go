@@ -99,7 +99,8 @@ func controlSchema(t *testing.T, db *sql.DB) {
 		ADD COLUMN IF NOT EXISTS operation_url    TEXT NOT NULL DEFAULT '',
 		ADD COLUMN IF NOT EXISTS target_driver    TEXT NOT NULL DEFAULT 'postgres',
 		ADD COLUMN IF NOT EXISTS schedule_seconds INT  NOT NULL DEFAULT 0,
-		ADD COLUMN IF NOT EXISTS connection_id    BIGINT REFERENCES connections(id)`); err != nil {
+		ADD COLUMN IF NOT EXISTS connection_id    BIGINT REFERENCES connections(id),
+		ADD COLUMN IF NOT EXISTS adaptive         BOOLEAN NOT NULL DEFAULT false`); err != nil {
 		t.Fatalf("control alter: %v", err)
 	}
 
