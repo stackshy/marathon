@@ -49,6 +49,16 @@ func Middleware(distDir string) gofrhttp.Middleware {
 				rel = "/"
 			}
 
+			// Hashed assets are immutable and safe to cache forever. The HTML
+			// entry point must never be cached, or a browser can keep an old
+			// index.html that points at a JS chunk we've since replaced — which
+			// 404s and white-screens the app.
+			if strings.HasPrefix(rel, "/assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
+
 			r2 := r.Clone(r.Context())
 			r2.URL.Path = rel
 			fs.ServeHTTP(w, r2)
