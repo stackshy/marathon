@@ -76,7 +76,7 @@ work; stateless workers do the batches; Postgres holds the durable state and
 Redis coordinates the workers. The same binary runs on a laptop or as a fleet on
 Kubernetes.
 
-The full picture, with diagrams, is in [ARCHITECTURE.md](ARCHITECTURE.md).
+The full picture, with diagrams, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Running as a fleet
 
