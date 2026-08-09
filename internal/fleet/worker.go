@@ -6,6 +6,7 @@ package fleet
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sync"
 	"time"
 
@@ -80,6 +81,15 @@ func (m *Manager) tick(ctx context.Context) error {
 
 func (m *Manager) work(ctx context.Context, run models.Run) {
 	defer m.release(run.ID)
+
+	// A panic in one lease must not crash the worker process (and abandon every
+	// other run this process is serving). Recover and record the error.
+	defer func() {
+		if p := recover(); p != nil {
+			m.log.Errorf("fleet worker %s: run %d panic recovered: %v", m.id, run.ID, p)
+			_ = m.runs.SetError(ctx, m.db, run.ID, fmt.Sprintf("worker panic: %v", p))
+		}
+	}()
 
 	task, err := m.tasks.Get(ctx, m.db, run.TaskID)
 	if err != nil {
