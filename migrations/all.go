@@ -16,5 +16,6 @@ func All() map[int64]migration.Migrate {
 		8: addTargetDriver(),
 		9: addSchedule(),
 		10: addTaskConnection(),
+		11: addAdaptive(),
 	}
 }

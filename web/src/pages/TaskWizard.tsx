@@ -22,6 +22,7 @@ type Form = {
   operation_url: string;
   batch_size: number;
   rate_per_sec: number;
+  adaptive: boolean;
   schedule_seconds: number;
 };
 
@@ -38,6 +39,7 @@ const initial: Form = {
   operation_url: "",
   batch_size: 2000,
   rate_per_sec: 10000,
+  adaptive: false,
   schedule_seconds: 0,
 };
 
@@ -300,9 +302,9 @@ export function TaskWizard({
                   <input type="number" value={f.batch_size} onChange={(e) => set("batch_size", +e.target.value)} />
                 </div>
                 <div className="field">
-                  <label>Rate (rows/sec)</label>
+                  <label>{f.adaptive ? "Max rate (ceiling)" : "Rate (rows/sec)"}</label>
                   <input type="number" value={f.rate_per_sec} onChange={(e) => set("rate_per_sec", +e.target.value)} />
-                  <div className="hint">0 = unthrottled.</div>
+                  <div className="hint">{f.adaptive ? "Upper bound; auto-throttle stays below it." : "0 = unthrottled."}</div>
                 </div>
                 <div className="field">
                   <label>Repeat every (sec)</label>
@@ -310,6 +312,14 @@ export function TaskWizard({
                   <div className="hint">0 = manual only.</div>
                 </div>
               </div>
+
+              <label className="toggle-row">
+                <input type="checkbox" checked={f.adaptive} onChange={(e) => set("adaptive", e.target.checked)} />
+                <span>
+                  <strong>Adaptive auto-throttle</strong>
+                  <span className="hint"> — watch the target database's latency and slow down automatically when it's under load (like TCP congestion control). Your rate above becomes the ceiling.</span>
+                </span>
+              </label>
             </div>
           </div>
 

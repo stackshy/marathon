@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // target-DB driver
@@ -34,8 +35,10 @@ type Runner struct {
 	task  models.Task
 	runID int64
 
-	bucket *throttle.Bucket
-	emit   ProgressFunc
+	bucket   *throttle.Bucket
+	adaptive *throttle.AIMD // non-nil when the task opts into auto-throttle
+	ceiling  atomic.Int64   // live ceiling (rows/sec) for adaptive mode
+	emit     ProgressFunc
 
 	batchIdx int
 	// crashHook, when set, is called after a batch's operation commits on the
@@ -66,13 +69,20 @@ type Progress struct {
 }
 
 func NewRunner(db store.DB, log store.Logger, task models.Task, runID int64) *Runner {
-	return &Runner{
+	r := &Runner{
 		db:     db,
 		log:    log,
 		task:   task,
 		runID:  runID,
 		bucket: throttle.New(task.RatePerSec),
 	}
+
+	if task.Adaptive {
+		r.adaptive = newAdaptive(task.RatePerSec)
+		r.ceiling.Store(int64(adaptiveCeiling(task.RatePerSec)))
+	}
+
+	return r
 }
 
 // WithProgress registers a live-progress emitter.
@@ -82,8 +92,16 @@ func (r *Runner) WithProgress(fn ProgressFunc) *Runner {
 }
 
 // SetRate changes the throttle rate (rows/sec, 0 = unlimited) of a running
-// runner, live. Used by the dashboard speed slider.
+// runner, live. Used by the dashboard speed slider. In adaptive mode the slider
+// sets the ceiling; the controller still governs the actual rate below it. The
+// ceiling is applied in the runner goroutine (via an atomic) so the AIMD is
+// never mutated concurrently.
 func (r *Runner) SetRate(rowsPerSec int) {
+	if r.adaptive != nil {
+		r.ceiling.Store(int64(adaptiveCeiling(rowsPerSec)))
+		return
+	}
+
 	r.bucket.SetRate(rowsPerSec)
 }
 
@@ -146,6 +164,8 @@ func (r *Runner) run(ctx context.Context) error {
 		}
 	}
 
+	var lastProbe time.Time
+
 	for {
 		state, err := r.runs.GetState(ctx, r.db, r.runID)
 		if err != nil {
@@ -168,6 +188,8 @@ func (r *Runner) run(ctx context.Context) error {
 		default:
 			return nil // terminal state reached elsewhere; stop quietly
 		}
+
+		r.tune(ctx, target, &lastProbe)
 
 		if err := r.bucket.Take(ctx, r.task.BatchSize); err != nil {
 			return err
@@ -213,6 +235,25 @@ func (r *Runner) run(ctx context.Context) error {
 
 		r.emitSnapshot(ctx, b.Count)
 	}
+}
+
+// tune, in adaptive mode, samples target latency (rate-limited by probeInterval)
+// and steers the token-bucket rate via the AIMD controller. All AIMD access is
+// in this goroutine; SetRate only stores the ceiling atomically.
+func (r *Runner) tune(ctx context.Context, target *sql.DB, lastProbe *time.Time) {
+	if r.adaptive == nil {
+		return
+	}
+
+	if !lastProbe.IsZero() && time.Since(*lastProbe) < probeInterval {
+		return
+	}
+
+	*lastProbe = time.Now()
+
+	r.adaptive.SetCeiling(float64(r.ceiling.Load()))
+	rate := r.adaptive.Observe(probeLatency(ctx, target))
+	r.bucket.SetRate(int(rate))
 }
 
 // emitSnapshot publishes the run's current state to live subscribers.

@@ -33,9 +33,11 @@ type LeaseWorker struct {
 	queue  *coord.Queue
 	task   models.Task
 	runID  int64
-	bucket   *throttle.Bucket
-	lastRate int
-	emit     ProgressFunc
+	bucket    *throttle.Bucket
+	adaptive  *throttle.AIMD // non-nil when the task opts into auto-throttle
+	lastRate  int
+	lastProbe time.Time
+	emit      ProgressFunc
 
 	tasks      store.TaskStore
 	runs       store.RunStore
@@ -43,7 +45,7 @@ type LeaseWorker struct {
 }
 
 func NewLeaseWorker(id string, db store.DB, log store.Logger, queue *coord.Queue, task models.Task, runID int64) *LeaseWorker {
-	return &LeaseWorker{
+	w := &LeaseWorker{
 		id:       id,
 		db:       db,
 		log:      log,
@@ -53,19 +55,47 @@ func NewLeaseWorker(id string, db store.DB, log store.Logger, queue *coord.Queue
 		bucket:   throttle.New(task.RatePerSec),
 		lastRate: task.RatePerSec,
 	}
+
+	if task.Adaptive {
+		w.adaptive = newAdaptive(task.RatePerSec)
+	}
+
+	return w
 }
 
 // refreshRate picks up a live throttle change (from the dashboard speed slider)
-// by re-reading the task's rate and adjusting this worker's bucket. Called once
-// per lease, so already-running fleet workers respond to speed changes.
+// by re-reading the task's rate. Called once per lease, so already-running fleet
+// workers respond to speed changes. In adaptive mode the rate is the ceiling and
+// the controller still governs the actual rate; otherwise it sets the bucket.
 func (w *LeaseWorker) refreshRate(ctx context.Context) {
 	rate, err := w.tasks.GetRate(ctx, w.db, w.task.ID)
 	if err != nil || rate == w.lastRate {
 		return
 	}
 
-	w.bucket.SetRate(rate)
 	w.lastRate = rate
+
+	if w.adaptive != nil {
+		w.adaptive.SetCeiling(adaptiveCeiling(rate))
+		return
+	}
+
+	w.bucket.SetRate(rate)
+}
+
+// tune samples target latency (rate-limited) and steers the bucket rate via the
+// AIMD controller. No-op unless the task opts into adaptive throttling.
+func (w *LeaseWorker) tune(ctx context.Context, target *sql.DB) {
+	if w.adaptive == nil {
+		return
+	}
+
+	if !w.lastProbe.IsZero() && time.Since(w.lastProbe) < probeInterval {
+		return
+	}
+
+	w.lastProbe = time.Now()
+	w.bucket.SetRate(int(w.adaptive.Observe(probeLatency(ctx, target))))
 }
 
 func (w *LeaseWorker) WithProgress(fn ProgressFunc) *LeaseWorker {
@@ -169,6 +199,8 @@ func (w *LeaseWorker) processLease(ctx context.Context, target *sql.DB, lease co
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+
+		w.tune(ctx, target)
 
 		if err := w.bucket.Take(ctx, w.task.BatchSize); err != nil {
 			return err

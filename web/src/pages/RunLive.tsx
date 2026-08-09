@@ -21,6 +21,7 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
   const [notice, setNotice] = useState("");
   const [speed, setSpeed] = useState<number | null>(null);
   const [speedMax, setSpeedMax] = useState(100000);
+  const [adaptive, setAdaptive] = useState(false);
   const last = useRef<{ t: number; processed: number } | null>(null);
   const speedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -31,6 +32,7 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
       .then((t) => {
         setSpeed(t.rate_per_sec);
         setSpeedMax(Math.max(100000, (t.rate_per_sec || 0) * 2));
+        setAdaptive(t.adaptive);
       })
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -47,6 +49,7 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
   useEffect(() => {
     api.getRun(runId).then(setRun).catch(() => {});
     const ws = liveSocket(runId, (p: Progress) => {
+      if (!p) return;
       setRun((prev) => ({ ...(prev as Run), ...p, id: p.run_id }));
       const now = Date.now();
       if (last.current) {
@@ -142,8 +145,8 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
             {active && speed !== null && (
               <div className="speed">
                 <div className="cap">
-                  <span className="l">Throttle</span>
-                  <span className="r tnum">{speed === 0 ? "Max (unthrottled)" : `${fmt(speed)} rows/s`}</span>
+                  <span className="l">Throttle {adaptive && <span className="auto-chip">AUTO</span>}</span>
+                  <span className="r tnum">{speed === 0 ? (adaptive ? "Auto (no ceiling)" : "Max (unthrottled)") : `${adaptive ? "ceiling " : ""}${fmt(speed)} rows/s`}</span>
                 </div>
                 <input
                   type="range"
@@ -154,6 +157,7 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
                   onChange={(e) => onSpeed(Number(e.target.value))}
                   aria-label="Throttle rate"
                 />
+                {adaptive && <div className="hint" style={{ marginTop: 6 }}>Auto-throttle adjusts the live rate by the target's latency; the slider sets the ceiling.</div>}
               </div>
             )}
 
