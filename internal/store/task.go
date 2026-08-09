@@ -28,6 +28,16 @@ func (TaskStore) Create(ctx context.Context, db DB, t *models.Task) error {
 	return nil
 }
 
+// SetRate updates a task's throttle rate (rows/sec, 0 = unlimited).
+func (TaskStore) SetRate(ctx context.Context, db DB, id int64, rate int) error {
+	_, err := db.ExecContext(ctx, `UPDATE tasks SET rate_per_sec = $1 WHERE id = $2`, rate, id)
+	if err != nil {
+		return fmt.Errorf("set task %d rate: %w", id, err)
+	}
+
+	return nil
+}
+
 func (TaskStore) Get(ctx context.Context, db DB, id int64) (models.Task, error) {
 	var t models.Task
 
