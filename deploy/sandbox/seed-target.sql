@@ -1,4 +1,7 @@
--- Demo "customer" table: 1M users whose full_name needs backfilling.
+-- Sandbox/demo fixture only — NOT part of Marathon.
+-- docker-compose mounts this into the fake "customer" target database so a
+-- local `make up` comes pre-loaded with a realistic backfill scenario:
+-- 1,000,000 users whose full_name is empty and needs backfilling.
 CREATE TABLE users (
     id         BIGSERIAL PRIMARY KEY,
     first_name TEXT NOT NULL,

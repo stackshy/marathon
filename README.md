@@ -24,6 +24,7 @@ You need Docker and Go 1.26+.
 
 ```bash
 make up      # starts Postgres, Redis, and a demo DB seeded with 1M rows
+             # (the demo data is deploy/sandbox/seed-target.sql — sandbox only)
 make run     # starts Marathon on :8000
 ```
 
