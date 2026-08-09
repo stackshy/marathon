@@ -1,0 +1,223 @@
+package engine
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"marathon/internal/coord"
+	"marathon/internal/engine/batch"
+	"marathon/internal/engine/throttle"
+	"marathon/internal/models"
+	"marathon/internal/store"
+)
+
+const (
+	leaseHeartbeatEvery = 2 * time.Second
+	claimIdleBackoff    = 200 * time.Millisecond
+)
+
+// LeaseWorker is one worker in the data-plane fleet. It repeatedly claims a
+// lease (a slice of the run's key space) from the coordination queue, processes
+// that slice in throttled sub-batches, and completes the lease. Many
+// LeaseWorkers across many processes share one run; each row is owned by
+// exactly one lease at a time, and a dead worker's leases are reaped and
+// reclaimed.
+type LeaseWorker struct {
+	id     string
+	db     store.DB
+	log    store.Logger
+	queue  *coord.Queue
+	task   models.Task
+	runID  int64
+	bucket *throttle.Bucket
+	emit   ProgressFunc
+
+	runs       store.RunStore
+	quarantine store.QuarantineStore
+}
+
+func NewLeaseWorker(id string, db store.DB, log store.Logger, queue *coord.Queue, task models.Task, runID int64) *LeaseWorker {
+	return &LeaseWorker{
+		id:     id,
+		db:     db,
+		log:    log,
+		queue:  queue,
+		task:   task,
+		runID:  runID,
+		bucket: throttle.New(task.RatePerSec),
+	}
+}
+
+func (w *LeaseWorker) WithProgress(fn ProgressFunc) *LeaseWorker {
+	w.emit = fn
+	return w
+}
+
+// Run processes leases until the queue is drained or ctx is canceled. A crash
+// (ctx canceled, process killed) leaves the in-flight lease in `processing`,
+// where the reaper requeues it for another worker.
+func (w *LeaseWorker) Run(ctx context.Context) error {
+	dialect := batch.DialectFor(w.task.TargetDriver)
+
+	target, err := sql.Open(dialect.DriverName(), w.task.TargetDSN)
+	if err != nil {
+		return fmt.Errorf("open target: %w", err)
+	}
+	defer target.Close()
+
+	if err := target.PingContext(ctx); err != nil {
+		return fmt.Errorf("connect target: %w", err)
+	}
+
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		// Honor pause/kill in fleet mode: workers observe the shared run state
+		// between leases, the same way the sequential runner does between batches.
+		state, err := w.runs.GetState(ctx, w.db, w.runID)
+		if err != nil {
+			return err
+		}
+
+		switch state {
+		case models.RunPaused:
+			if sleep(ctx, claimIdleBackoff) != nil {
+				return ctx.Err()
+			}
+
+			continue
+		case models.RunRunning:
+			// proceed
+		default:
+			return nil // killed or already terminal
+		}
+
+		lease, ok, err := w.queue.Claim(ctx, nowMillis())
+		if err != nil {
+			return err
+		}
+
+		if !ok {
+			drained, err := w.queue.Drained(ctx)
+			if err != nil {
+				return err
+			}
+
+			if drained {
+				return nil
+			}
+
+			if sleep(ctx, claimIdleBackoff) != nil {
+				return ctx.Err()
+			}
+
+			continue
+		}
+
+		if err := w.processLease(ctx, target, lease); err != nil {
+			// Leave the lease in processing; the reaper will requeue it.
+			return err
+		}
+
+		if err := w.queue.Complete(ctx, lease); err != nil {
+			return err
+		}
+	}
+}
+
+// processLease walks one lease's [Lo, Hi] range in keyset sub-batches.
+func (w *LeaseWorker) processLease(ctx context.Context, target *sql.DB, lease coord.Lease) error {
+	dialect := batch.DialectFor(w.task.TargetDriver)
+	col := dialect.QuoteIdent(w.task.CursorColumn)
+	rangeFilter := fmt.Sprintf("%s >= %d AND %s <= %d", col, lease.Lo, col, lease.Hi)
+
+	if f := w.task.RowFilter; f != "" {
+		rangeFilter = "(" + f + ") AND " + rangeFilter
+	}
+
+	src := batch.Source{Table: w.task.SourceTable, CursorColumn: w.task.CursorColumn, Filter: rangeFilter, Dialect: dialect}
+
+	var after any
+
+	lastBeat := time.Now()
+
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		if err := w.bucket.Take(ctx, w.task.BatchSize); err != nil {
+			return err
+		}
+
+		b, err := batch.NextBounds(ctx, target, src, after, w.task.BatchSize)
+		if err != nil {
+			return err
+		}
+
+		if b.Count == 0 {
+			return nil
+		}
+
+		affected, err := applyBatch(ctx, target, w.task, b, w.quarantine, w.db, w.runID, w.log)
+		if err != nil {
+			return err
+		}
+
+		cursor, _ := batch.Encode(b.Hi)
+		if err := w.runs.Progress(ctx, w.db, w.runID, cursor, int64(b.Count), affected); err != nil {
+			return err
+		}
+
+		if time.Since(lastBeat) >= leaseHeartbeatEvery {
+			if err := w.queue.Heartbeat(ctx, lease, nowMillis()); err != nil {
+				w.log.Errorf("run %d: heartbeat failed: %v", w.runID, err)
+			}
+
+			lastBeat = time.Now()
+		}
+
+		w.emitSnapshot(ctx, b.Count)
+
+		after = b.Hi
+	}
+}
+
+func (w *LeaseWorker) emitSnapshot(ctx context.Context, batchRows int) {
+	if w.emit == nil {
+		return
+	}
+
+	run, err := w.runs.Get(ctx, w.db, w.runID)
+	if err != nil {
+		return
+	}
+
+	w.emit(Progress{
+		RunID:     w.runID,
+		State:     string(run.State),
+		Processed: run.RowsProcessed,
+		Affected:  run.RowsAffected,
+		Total:     run.RowsTotal,
+		Percent:   percent(run.RowsProcessed, run.RowsTotal),
+		BatchRows: batchRows,
+		Cursor:    run.LastCursor,
+	})
+}
+
+func nowMillis() int64 { return time.Now().UnixMilli() }
+
+func sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
