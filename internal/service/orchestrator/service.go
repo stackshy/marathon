@@ -86,6 +86,10 @@ func (o *Orchestrator) StartRun(ctx *gofr.Context, taskID int64) (models.Run, er
 		return models.Run{}, err
 	}
 
+	if err := (store.ConnectionStore{}).ResolveInto(ctx, ctx.SQL, &task); err != nil {
+		return models.Run{}, err
+	}
+
 	busy, err := o.runs.ActiveForTask(ctx, ctx.SQL, taskID)
 	if err != nil {
 		return models.Run{}, err
@@ -309,6 +313,10 @@ func (o *Orchestrator) RetryQuarantine(ctx *gofr.Context, runID int64) (RetryRes
 
 	task, err := o.tasks.Get(ctx, ctx.SQL, run.TaskID)
 	if err != nil {
+		return RetryResult{}, err
+	}
+
+	if err := (store.ConnectionStore{}).ResolveInto(ctx, ctx.SQL, &task); err != nil {
 		return RetryResult{}, err
 	}
 

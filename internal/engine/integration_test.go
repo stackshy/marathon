@@ -88,16 +88,23 @@ func controlSchema(t *testing.T, db *sql.DB) {
 
 	// Idempotently reconcile columns added by later migrations, so the test is
 	// robust whether the control DB is fresh or predates them.
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS connections (
+		id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE, driver TEXT NOT NULL,
+		encrypted_dsn TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
+		t.Fatalf("control connections ddl: %v", err)
+	}
+
 	if _, err := db.Exec(`ALTER TABLE tasks
 		ADD COLUMN IF NOT EXISTS operation_type   TEXT NOT NULL DEFAULT 'sql',
 		ADD COLUMN IF NOT EXISTS operation_url    TEXT NOT NULL DEFAULT '',
 		ADD COLUMN IF NOT EXISTS target_driver    TEXT NOT NULL DEFAULT 'postgres',
-		ADD COLUMN IF NOT EXISTS schedule_seconds INT  NOT NULL DEFAULT 0`); err != nil {
+		ADD COLUMN IF NOT EXISTS schedule_seconds INT  NOT NULL DEFAULT 0,
+		ADD COLUMN IF NOT EXISTS connection_id    BIGINT REFERENCES connections(id)`); err != nil {
 		t.Fatalf("control alter: %v", err)
 	}
 
 	// Clean slate. TRUNCATE ... CASCADE resets identities too.
-	if _, err := db.Exec(`TRUNCATE run_events, quarantined_rows, checkpoints, runs, tasks RESTART IDENTITY CASCADE`); err != nil {
+	if _, err := db.Exec(`TRUNCATE run_events, quarantined_rows, checkpoints, runs, tasks, connections RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate control: %v", err)
 	}
 }

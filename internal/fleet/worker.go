@@ -87,6 +87,11 @@ func (m *Manager) work(ctx context.Context, run models.Run) {
 		return
 	}
 
+	if err := (store.ConnectionStore{}).ResolveInto(ctx, m.db, &task); err != nil {
+		m.log.Errorf("fleet worker %s: resolve connection for run %d: %v", m.id, run.ID, err)
+		return
+	}
+
 	queue := coord.NewQueue(m.rdb, run.ID)
 
 	w := engine.NewLeaseWorker(m.id, m.db, m.log, queue, task, run.ID)

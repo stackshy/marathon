@@ -64,5 +64,9 @@ func (h *Handler) DryRun(ctx *gofr.Context) (any, error) {
 		return nil, err
 	}
 
+	if err := (store.ConnectionStore{}).ResolveInto(ctx, ctx.SQL, &task); err != nil {
+		return nil, err
+	}
+
 	return dryrun.Analyze(ctx, task)
 }
