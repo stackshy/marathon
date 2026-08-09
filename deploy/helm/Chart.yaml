@@ -1,0 +1,6 @@
+apiVersion: v2
+name: marathon
+description: Production data-operations engine — safe backfills, repairs, migrations at scale
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
