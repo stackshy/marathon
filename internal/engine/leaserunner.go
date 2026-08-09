@@ -33,23 +33,39 @@ type LeaseWorker struct {
 	queue  *coord.Queue
 	task   models.Task
 	runID  int64
-	bucket *throttle.Bucket
-	emit   ProgressFunc
+	bucket   *throttle.Bucket
+	lastRate int
+	emit     ProgressFunc
 
+	tasks      store.TaskStore
 	runs       store.RunStore
 	quarantine store.QuarantineStore
 }
 
 func NewLeaseWorker(id string, db store.DB, log store.Logger, queue *coord.Queue, task models.Task, runID int64) *LeaseWorker {
 	return &LeaseWorker{
-		id:     id,
-		db:     db,
-		log:    log,
-		queue:  queue,
-		task:   task,
-		runID:  runID,
-		bucket: throttle.New(task.RatePerSec),
+		id:       id,
+		db:       db,
+		log:      log,
+		queue:    queue,
+		task:     task,
+		runID:    runID,
+		bucket:   throttle.New(task.RatePerSec),
+		lastRate: task.RatePerSec,
 	}
+}
+
+// refreshRate picks up a live throttle change (from the dashboard speed slider)
+// by re-reading the task's rate and adjusting this worker's bucket. Called once
+// per lease, so already-running fleet workers respond to speed changes.
+func (w *LeaseWorker) refreshRate(ctx context.Context) {
+	rate, err := w.tasks.GetRate(ctx, w.db, w.task.ID)
+	if err != nil || rate == w.lastRate {
+		return
+	}
+
+	w.bucket.SetRate(rate)
+	w.lastRate = rate
 }
 
 func (w *LeaseWorker) WithProgress(fn ProgressFunc) *LeaseWorker {
@@ -119,6 +135,8 @@ func (w *LeaseWorker) Run(ctx context.Context) error {
 
 			continue
 		}
+
+		w.refreshRate(ctx) // pick up any live speed change before this lease
 
 		if err := w.processLease(ctx, target, lease); err != nil {
 			// Leave the lease in processing; the reaper will requeue it.
