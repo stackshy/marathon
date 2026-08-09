@@ -49,6 +49,7 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
   useEffect(() => {
     api.getRun(runId).then(setRun).catch(() => {});
     const ws = liveSocket(runId, (p: Progress) => {
+      if (!p) return;
       setRun((prev) => ({ ...(prev as Run), ...p, id: p.run_id }));
       const now = Date.now();
       if (last.current) {

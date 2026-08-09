@@ -77,7 +77,12 @@ export function liveSocket(
   ws.onopen = () => ws.send(JSON.stringify({ run_id: runId }));
   ws.onmessage = (ev) => {
     try {
-      onMessage(JSON.parse(ev.data));
+      const p = JSON.parse(ev.data);
+      // The server can emit a `null` frame (e.g. an empty handshake result);
+      // only forward well-formed progress objects.
+      if (p && typeof p === "object" && "run_id" in p) {
+        onMessage(p as import("./types").Progress);
+      }
     } catch {
       /* ignore malformed frame */
     }
