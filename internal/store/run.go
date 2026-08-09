@@ -170,6 +170,29 @@ func (RunStore) ListByState(ctx context.Context, db DB, state models.RunState) (
 	return runs, rows.Err()
 }
 
+// ListByTask returns a task's runs, most recent first.
+func (RunStore) ListByTask(ctx context.Context, db DB, taskID int64) ([]models.Run, error) {
+	rows, err := db.QueryContext(ctx,
+		fmt.Sprintf(`SELECT %s FROM runs WHERE task_id = $1 ORDER BY id DESC`, runColumns), taskID)
+	if err != nil {
+		return nil, fmt.Errorf("list runs for task %d: %w", taskID, err)
+	}
+	defer rows.Close()
+
+	runs := []models.Run{}
+
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan run: %w", err)
+		}
+
+		runs = append(runs, r)
+	}
+
+	return runs, rows.Err()
+}
+
 // ActiveForTask returns true when the task already has a run in a
 // non-terminal state (we allow one live run per task).
 func (RunStore) ActiveForTask(ctx context.Context, db DB, taskID int64) (bool, error) {

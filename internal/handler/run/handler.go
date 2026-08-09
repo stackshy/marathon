@@ -41,6 +41,27 @@ func toStatus(r models.Run) statusResponse {
 	return s
 }
 
+// ListForTask handles GET /tasks/{id}/runs — a task's run history, newest first,
+// each decorated with a completion percent.
+func (h *Handler) ListForTask(ctx *gofr.Context) (any, error) {
+	taskID, err := strconv.ParseInt(ctx.PathParam("id"), 10, 64)
+	if err != nil {
+		return nil, gofrhttp.ErrorInvalidParam{Params: []string{"id"}}
+	}
+
+	runs, err := h.runs.ListByTask(ctx, ctx.SQL, taskID)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]statusResponse, len(runs))
+	for i, r := range runs {
+		out[i] = toStatus(r)
+	}
+
+	return out, nil
+}
+
 // Start handles POST /tasks/{id}/runs.
 func (h *Handler) Start(ctx *gofr.Context) (any, error) {
 	taskID, err := strconv.ParseInt(ctx.PathParam("id"), 10, 64)

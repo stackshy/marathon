@@ -43,6 +43,7 @@ func main() {
 
 	// Runs
 	app.POST("/tasks/{id}/runs", runs.Start)
+	app.GET("/tasks/{id}/runs", runs.ListForTask)
 	app.GET("/runs/{id}", runs.Get)
 	app.PATCH("/runs/{id}", runs.Control)
 	app.GET("/runs/{id}/events", runs.Events)
