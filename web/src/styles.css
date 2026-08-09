@@ -22,9 +22,13 @@
   --accent-ring: #1d54d633;
   --accent-border: #d3e0fb;
 
-  --good: #12805c;   --good-weak: #e4f3ec;
-  --warn: #a8690f;   --warn-weak: #f9efdb;
-  --crit: #c23548;   --crit-weak: #fbe7ea;
+  --good: #12805c;   --good-weak: #e4f3ec;   --good-border: #bfe3d1;
+  --warn: #a8690f;   --warn-weak: #f9efdb;   --warn-border: #e7d3a8;
+  --crit: #c23548;   --crit-weak: #fbe7ea;   --crit-border: #eec3c9;
+
+  --hover-bg: #fafbfd;        /* row / subtle hover surface */
+  --btn-hover-bg: #f5f7fa;    /* default button hover */
+  --btn-hover-border: #c2cad6;
 
   --code-bg: #eef2f8;   --code-fg: #263043;   --code-border: #dde3ee;
   --grid: #00000010;
@@ -54,9 +58,13 @@
   --accent-ring: #5488ff44;
   --accent-border: #24365c;
 
-  --good: #34c78d;   --good-weak: #10281f;
-  --warn: #e0a951;   --warn-weak: #2a2113;
-  --crit: #ef6b7a;   --crit-weak: #2c1720;
+  --good: #34c78d;   --good-weak: #10281f;   --good-border: #24503b;
+  --warn: #e0a951;   --warn-weak: #2a2113;   --warn-border: #5a4a24;
+  --crit: #ef6b7a;   --crit-weak: #2c1720;   --crit-border: #5c2a34;
+
+  --hover-bg: #1a2130;        /* row / subtle hover surface */
+  --btn-hover-bg: #1c2434;    /* default button hover */
+  --btn-hover-border: #3a4557;
 
   --code-bg: #0a0e16;   --code-fg: #cdd7ea;   --code-border: #212836;
   --grid: #ffffff12;
@@ -81,7 +89,7 @@ a { color: var(--accent); text-decoration: none; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 20px; border: 3px solid var(--paper); }
-::-webkit-scrollbar-thumb:hover { background: #c2cad6; }
+::-webkit-scrollbar-thumb:hover { background: var(--btn-hover-border); }
 
 /* ---------- shell -------------------------------------------------------- */
 .app { display: grid; grid-template-columns: 232px 1fr; min-height: 100%; }
@@ -157,13 +165,15 @@ a { color: var(--accent); text-decoration: none; }
   background: var(--card); color: var(--ink); font: inherit; font-weight: 550; font-size: 13.5px;
   cursor: pointer; transition: all .14s; white-space: nowrap;
 }
-.btn:hover { border-color: #c2cad6; background: #fafbfc; }
+.btn:hover { border-color: var(--btn-hover-border); background: var(--btn-hover-bg); }
 .btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 6px 16px -8px var(--accent-ring); }
 .btn.primary:hover { background: var(--accent-press); border-color: var(--accent-press); }
-.btn.warn { background: var(--warn-weak); border-color: #e7d3a8; color: var(--warn); }
-.btn.danger { background: var(--crit-weak); border-color: #eec3c9; color: var(--crit); }
+.btn.warn { background: var(--warn-weak); border-color: var(--warn-border); color: var(--warn); }
+.btn.warn:hover { border-color: var(--warn); }
+.btn.danger { background: var(--crit-weak); border-color: var(--crit-border); color: var(--crit); }
+.btn.danger:hover { border-color: var(--crit); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
 .btn.ghost:hover { background: var(--paper-2); color: var(--ink); }
 .btn.lg { padding: 12px 22px; font-size: 15px; }
@@ -211,25 +221,25 @@ a { color: var(--accent); text-decoration: none; }
 /* ---------- badges / pills ---------------------------------------------- */
 .badge { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; border: 1px solid transparent; }
 .badge .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.badge.running { background: var(--accent-weak); color: var(--accent); border-color: #cfddfb; }
+.badge.running { background: var(--accent-weak); color: var(--accent); border-color: var(--accent-border); }
 .badge.running .dot { animation: pulse 1.5s infinite; }
-.badge.paused { background: var(--warn-weak); color: var(--warn); border-color: #ecd9b0; }
-.badge.succeeded { background: var(--good-weak); color: var(--good); border-color: #c2e2d3; }
-.badge.failed, .badge.killed { background: var(--crit-weak); color: var(--crit); border-color: #efc7ce; }
+.badge.paused { background: var(--warn-weak); color: var(--warn); border-color: var(--warn-border); }
+.badge.succeeded { background: var(--good-weak); color: var(--good); border-color: var(--good-border); }
+.badge.failed, .badge.killed { background: var(--crit-weak); color: var(--crit); border-color: var(--crit-border); }
 .badge.queued { background: var(--paper-2); color: var(--ink-2); border-color: var(--line-2); }
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .badge .dot { animation: none; } }
 
 .pill { font-family: var(--mono); font-size: 11px; padding: 2px 8px; border-radius: 6px; background: var(--paper-2); color: var(--ink-2); border: 1px solid var(--line); }
-.pill.pg { color: var(--accent); background: var(--accent-weak); border-color: #d3e0fb; }
-.pill.mysql { color: var(--warn); background: var(--warn-weak); border-color: #ecd9b0; }
+.pill.pg { color: var(--accent); background: var(--accent-weak); border-color: var(--accent-border); }
+.pill.mysql { color: var(--warn); background: var(--warn-weak); border-color: var(--warn-border); }
 .pill.pending { color: var(--warn); } .pill.resolved { color: var(--good); }
 
 /* ---------- task list ---------------------------------------------------- */
 .tasklist { display: flex; flex-direction: column; }
 .taskrow { display: flex; align-items: center; gap: 16px; padding: 18px 26px; border-top: 1px solid var(--line); transition: background .14s; }
 .taskrow:first-child { border-top: 0; }
-.taskrow:hover { background: #fafbfd; }
+.taskrow:hover { background: var(--hover-bg); }
 .taskrow .tname { font-weight: 640; font-size: 15px; letter-spacing: -0.2px; }
 .taskrow .tmeta { color: var(--faint); font-size: 12px; margin-top: 4px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .taskrow .spacer { flex: 1; }
