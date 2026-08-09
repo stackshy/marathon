@@ -13,7 +13,11 @@ type View =
 type Theme = "light" | "dark";
 
 function initialView(): View {
-  const r = new URLSearchParams(location.search).get("run");
+  const p = new URLSearchParams(location.search);
+  const v = p.get("view");
+  if (v === "setup") return { name: "setup" };
+  if (v === "new") return { name: "new" };
+  const r = p.get("run");
   return r ? { name: "run", runId: Number(r) } : { name: "tasks" };
 }
 

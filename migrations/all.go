@@ -15,5 +15,6 @@ func All() map[int64]migration.Migrate {
 		7: addOperationType(),
 		8: addTargetDriver(),
 		9: addSchedule(),
+		10: addTaskConnection(),
 	}
 }

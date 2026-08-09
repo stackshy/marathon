@@ -24,6 +24,7 @@ const (
 type Task struct {
 	ID            int64     `json:"id"`
 	Name          string    `json:"name"`
+	ConnectionID  *int64    `json:"connection_id"` // when set, driver+DSN come from a saved connection
 	TargetDriver  string    `json:"target_driver"` // "postgres" (default) or "mysql"
 	TargetDSN     string    `json:"target_dsn"`
 	SourceTable   string    `json:"source_table"`
@@ -64,7 +65,12 @@ func (t *Task) Validate() error {
 		return errNameRequired
 	}
 
-	if strings.TrimSpace(t.TargetDSN) == "" {
+	usesConnection := t.ConnectionID != nil && *t.ConnectionID > 0
+
+	// With a saved connection the DSN is supplied at run time; without one it's
+	// required up front. The driver is always known (set from the connection by
+	// the handler, or provided inline) so operation validation can proceed.
+	if !usesConnection && strings.TrimSpace(t.TargetDSN) == "" {
 		return errDSNRequired
 	}
 

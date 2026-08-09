@@ -7,6 +7,7 @@ import (
 
 	"marathon/internal/auth"
 	"marathon/internal/coord"
+	connhandler "marathon/internal/handler/connection"
 	runhandler "marathon/internal/handler/run"
 	taskhandler "marathon/internal/handler/task"
 	"marathon/internal/service/orchestrator"
@@ -33,6 +34,7 @@ func main() {
 	tasks := taskhandler.New()
 	runs := runhandler.New(orch)
 	live := runhandler.NewLive(hub, runs)
+	conns := connhandler.New()
 
 	app.POST("/tasks", tasks.Create)
 	app.GET("/tasks", tasks.List)
@@ -48,6 +50,12 @@ func main() {
 
 	app.GET("/runs/{id}/quarantine", runs.ListQuarantine)
 	app.POST("/runs/{id}/quarantine/retry", runs.RetryQuarantine)
+
+	app.POST("/connections", conns.Create)
+	app.GET("/connections", conns.List)
+	app.DELETE("/connections/{id}", conns.Delete)
+	app.POST("/connections/{id}/test", conns.Test)
+	app.POST("/connections/test", conns.TestDraft)
 
 	// Fleet monitor: reap dead-worker leases and finalize drained runs.
 	app.AddCronJob("*/5 * * * * *", "fleet-monitor", orch.MonitorFleet)

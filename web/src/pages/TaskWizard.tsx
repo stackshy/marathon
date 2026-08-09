@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { DryRunReport } from "../types";
+import type { Connection, DryRunReport } from "../types";
 import { fmt } from "../components/widgets";
 
 const PG_OP = "UPDATE users SET full_name = first_name || ' ' || last_name WHERE id >= $1 AND id <= $2 AND full_name IS NULL";
@@ -11,6 +11,7 @@ const MY_DSN = "user:pass@tcp(host:3306)/dbname";
 
 type Form = {
   name: string;
+  connection_id: number | null;
   target_driver: "postgres" | "mysql";
   target_dsn: string;
   source_table: string;
@@ -26,6 +27,7 @@ type Form = {
 
 const initial: Form = {
   name: "",
+  connection_id: null,
   target_driver: "postgres",
   target_dsn: "postgres://demo:demo@localhost:5434/demo?sslmode=disable",
   source_table: "users",
@@ -49,10 +51,48 @@ export function TaskWizard({
   onSetup: () => void;
 }) {
   const [f, setF] = useState<Form>(initial);
+  const [mode, setMode] = useState<"dsn" | "saved">("dsn");
+  const [conns, setConns] = useState<Connection[]>([]);
   const [createdId, setCreatedId] = useState<number | null>(null);
   const [dry, setDry] = useState<DryRunReport | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
+
+  useEffect(() => {
+    api.listConnections().then((list) => {
+      setConns(list);
+      // Prefer a saved connection when the user has one.
+      if (list.length > 0) {
+        setMode("saved");
+        const c = list[0];
+        const drv = (c.driver === "mysql" ? "mysql" : "postgres") as "postgres" | "mysql";
+        setF((prev) => ({ ...prev, connection_id: c.id, target_driver: drv, target_dsn: "" }));
+      }
+    }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Pick a saved connection: set connection_id, adopt its driver (for the SQL
+  // placeholder style), and clear the inline DSN.
+  const pickConnection = (id: number) => {
+    const c = conns.find((x) => x.id === id);
+    const drv = (c?.driver === "mysql" ? "mysql" : "postgres") as "postgres" | "mysql";
+    setCreatedId(null); setDry(null);
+    setF((prev) => ({
+      ...prev,
+      connection_id: id,
+      target_driver: drv,
+      target_dsn: "",
+      operation_sql: prev.operation_sql === PG_OP || prev.operation_sql === MY_OP ? (drv === "mysql" ? MY_OP : PG_OP) : prev.operation_sql,
+    }));
+  };
+
+  const switchMode = (m: "dsn" | "saved") => {
+    setMode(m);
+    setCreatedId(null); setDry(null);
+    if (m === "dsn") setF((prev) => ({ ...prev, connection_id: null, target_dsn: initial.target_dsn }));
+    else if (conns.length) pickConnection(conns[0].id);
+  };
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => {
     setCreatedId(null); // any edit invalidates the saved draft
@@ -142,25 +182,50 @@ export function TaskWizard({
             <div className="step-num">2</div>
             <div className="step-body">
               <h3>Connect your database</h3>
-              <p>MARATHON connects directly to your database with a connection string. It's self-hosted, so it runs inside your network — nothing leaves.</p>
+              <p>Use a saved connection, or enter a connection string directly. Marathon is self-hosted, so nothing leaves your network.</p>
 
               <div className="field">
-                <label>Database engine</label>
                 <div className="seg">
-                  <button className={f.target_driver === "postgres" ? "on" : ""} onClick={() => switchDriver("postgres")}>PostgreSQL</button>
-                  <button className={f.target_driver === "mysql" ? "on" : ""} onClick={() => switchDriver("mysql")}>MySQL</button>
+                  <button className={mode === "saved" ? "on" : ""} onClick={() => switchMode("saved")}>Saved connection</button>
+                  <button className={mode === "dsn" ? "on" : ""} onClick={() => switchMode("dsn")}>Enter a DSN</button>
                 </div>
               </div>
 
-              <div className="field">
-                <label>Connection string (DSN)</label>
-                <input value={f.target_dsn} onChange={(e) => set("target_dsn", e.target.value)} spellCheck={false} />
-                <div className="hint">Format: <span className="mono">{dsnHint}</span></div>
-              </div>
-
-              <div className="callout">
-                🔒 <strong>Least privilege:</strong> create a dedicated DB user that can only <span className="mono">SELECT</span> the cursor column and <span className="mono">UPDATE/DELETE</span> the target table. MARATHON only ever touches the rows your operation matches.
-              </div>
+              {mode === "saved" ? (
+                conns.length === 0 ? (
+                  <div className="callout">
+                    No saved connections yet. Add one on the <button className="btn ghost" style={{ padding: "0 4px" }} onClick={onSetup}>Connect your system</button> page, then come back.
+                  </div>
+                ) : (
+                  <div className="field">
+                    <label>Connection</label>
+                    <select value={f.connection_id ?? ""} onChange={(e) => pickConnection(Number(e.target.value))}>
+                      {conns.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name} ({c.driver})</option>
+                      ))}
+                    </select>
+                    <div className="hint">The connection string stays encrypted — it's resolved only when a run starts.</div>
+                  </div>
+                )
+              ) : (
+                <>
+                  <div className="field">
+                    <label>Database engine</label>
+                    <div className="seg">
+                      <button className={f.target_driver === "postgres" ? "on" : ""} onClick={() => switchDriver("postgres")}>PostgreSQL</button>
+                      <button className={f.target_driver === "mysql" ? "on" : ""} onClick={() => switchDriver("mysql")}>MySQL</button>
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label>Connection string (DSN)</label>
+                    <input value={f.target_dsn} onChange={(e) => set("target_dsn", e.target.value)} spellCheck={false} />
+                    <div className="hint">Format: <span className="mono">{dsnHint}</span></div>
+                  </div>
+                  <div className="callout">
+                    🔒 <strong>Least privilege:</strong> a dedicated DB user that can only <span className="mono">SELECT</span> the cursor column and <span className="mono">UPDATE/DELETE</span> the target table.
+                  </div>
+                </>
+              )}
             </div>
           </div>
 

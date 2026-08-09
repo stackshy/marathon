@@ -1,4 +1,5 @@
 import type {
+  Connection,
   DryRunReport,
   QuarantinedRow,
   Run,
@@ -51,6 +52,19 @@ export const api = {
       `/runs/${id}/quarantine/retry`,
       { method: "POST" }
     ),
+
+  listConnections: () => call<Connection[]>("/connections"),
+  createConnection: (c: { name: string; driver: string; dsn: string }) =>
+    call<Connection>("/connections", { method: "POST", body: JSON.stringify(c) }),
+  deleteConnection: (id: number) =>
+    call<{ deleted: boolean }>(`/connections/${id}`, { method: "DELETE" }),
+  testConnection: (id: number) =>
+    call<{ ok: boolean; error?: string }>(`/connections/${id}/test`, { method: "POST" }),
+  testDraftConnection: (c: { driver: string; dsn: string }) =>
+    call<{ ok: boolean; error?: string }>("/connections/test", {
+      method: "POST",
+      body: JSON.stringify(c),
+    }),
 };
 
 // liveSocket opens the progress websocket and performs the {run_id} handshake.

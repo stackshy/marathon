@@ -6,6 +6,7 @@ import (
 	"gofr.dev/pkg/gofr"
 
 	"marathon/internal/auth"
+	connhandler "marathon/internal/handler/connection"
 	runhandler "marathon/internal/handler/run"
 	taskhandler "marathon/internal/handler/task"
 	"marathon/internal/service/orchestrator"
@@ -34,6 +35,7 @@ func main() {
 	tasks := taskhandler.New()
 	runs := runhandler.New(orch)
 	live := runhandler.NewLive(hub, runs)
+	conns := connhandler.New()
 
 	// Tasks
 	app.POST("/tasks", tasks.Create)
@@ -52,6 +54,13 @@ func main() {
 	// Quarantine
 	app.GET("/runs/{id}/quarantine", runs.ListQuarantine)
 	app.POST("/runs/{id}/quarantine/retry", runs.RetryQuarantine)
+
+	// Saved connections
+	app.POST("/connections", conns.Create)
+	app.GET("/connections", conns.List)
+	app.DELETE("/connections/{id}", conns.Delete)
+	app.POST("/connections/{id}/test", conns.Test)
+	app.POST("/connections/test", conns.TestDraft)
 
 	// Orphan sweeper: every 15s, resume 'running' runs that have no live
 	// runner in this process (i.e. we crashed and restarted mid-run).
