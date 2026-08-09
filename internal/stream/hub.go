@@ -9,54 +9,79 @@ import (
 	"marathon/internal/engine"
 )
 
+// deadSubscriberMisses is how many consecutive full-buffer publishes mark a
+// subscriber as dead. GoFr never tells us when a browser tab closes, so a
+// subscriber whose buffer stays full (nobody draining) is our signal that the
+// client is gone; we then drop it to prevent an unbounded subscription leak.
+// A live client drains within milliseconds, resetting its miss counter.
+const deadSubscriberMisses = 64
+
+type subscriber struct {
+	ch     chan engine.Progress
+	misses int
+}
+
 // Hub is an in-process publish/subscribe broker keyed by run ID.
 type Hub struct {
-	mu   sync.RWMutex
-	subs map[int64]map[int]chan engine.Progress
+	mu   sync.Mutex
+	subs map[int64]map[int]*subscriber
 	next int
 }
 
 func NewHub() *Hub {
-	return &Hub{subs: make(map[int64]map[int]chan engine.Progress)}
+	return &Hub{subs: make(map[int64]map[int]*subscriber)}
 }
 
-// Publish delivers a progress update to every subscriber of its run.
-// It never blocks: a slow subscriber drops the update rather than stalling
-// the runner (the next update supersedes it anyway).
+// Publish delivers a progress update to every subscriber of its run. It never
+// blocks: a slow subscriber drops the update (the next one supersedes it). A
+// subscriber that keeps missing is assumed disconnected and is reaped.
 func (h *Hub) Publish(p engine.Progress) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
 
-	for _, ch := range h.subs[p.RunID] {
+	subs := h.subs[p.RunID]
+	for id, s := range subs {
 		select {
-		case ch <- p:
+		case s.ch <- p:
+			s.misses = 0
 		default:
+			s.misses++
+			if s.misses >= deadSubscriberMisses {
+				close(s.ch)
+				delete(subs, id)
+			}
 		}
+	}
+
+	if len(subs) == 0 {
+		delete(h.subs, p.RunID)
 	}
 }
 
 // Subscribe returns a channel of updates for a run and an unsubscribe func.
+// The unsubscribe func is idempotent and safe to call after the hub has already
+// reaped a dead subscriber.
 func (h *Hub) Subscribe(runID int64) (<-chan engine.Progress, func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	if h.subs[runID] == nil {
-		h.subs[runID] = make(map[int]chan engine.Progress)
+		h.subs[runID] = make(map[int]*subscriber)
 	}
 
 	id := h.next
 	h.next++
 
 	ch := make(chan engine.Progress, 16)
-	h.subs[runID][id] = ch
+	h.subs[runID][id] = &subscriber{ch: ch}
 
 	return ch, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 
 		if subs := h.subs[runID]; subs != nil {
-			if c, ok := subs[id]; ok {
-				close(c)
+			if s, ok := subs[id]; ok {
+				close(s.ch)
 				delete(subs, id)
 			}
 

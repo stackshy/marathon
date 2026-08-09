@@ -2,11 +2,13 @@
 package run
 
 import (
+	"errors"
 	"strconv"
 
 	"gofr.dev/pkg/gofr"
 	gofrhttp "gofr.dev/pkg/gofr/http"
 
+	"marathon/internal/handler/apierr"
 	"marathon/internal/models"
 	"marathon/internal/service/orchestrator"
 	"marathon/internal/store"
@@ -71,7 +73,11 @@ func (h *Handler) Start(ctx *gofr.Context) (any, error) {
 
 	run, err := h.orch.StartRun(ctx, taskID)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, orchestrator.ErrTaskBusy) {
+			return nil, gofrhttp.ErrorEntityAlreadyExist{}
+		}
+
+		return nil, apierr.Map(err, "task", ctx.PathParam("id"))
 	}
 
 	return toStatus(run), nil
@@ -86,7 +92,7 @@ func (h *Handler) Get(ctx *gofr.Context) (any, error) {
 
 	run, err := h.runs.Get(ctx, ctx.SQL, id)
 	if err != nil {
-		return nil, err
+		return nil, apierr.Map(err, "run", ctx.PathParam("id"))
 	}
 
 	return toStatus(run), nil
@@ -117,7 +123,7 @@ func (h *Handler) Control(ctx *gofr.Context) (any, error) {
 
 		run, err := h.orch.SetSpeed(ctx, id, *req.Rate)
 		if err != nil {
-			return nil, err
+			return nil, apierr.Map(err, "run", ctx.PathParam("id"))
 		}
 
 		return toStatus(run), nil
@@ -125,7 +131,7 @@ func (h *Handler) Control(ctx *gofr.Context) (any, error) {
 
 	run, err := h.orch.Control(ctx, id, req.Action)
 	if err != nil {
-		return nil, err
+		return nil, apierr.Map(err, "run", ctx.PathParam("id"))
 	}
 
 	return toStatus(run), nil
@@ -159,5 +165,10 @@ func (h *Handler) RetryQuarantine(ctx *gofr.Context) (any, error) {
 		return nil, gofrhttp.ErrorInvalidParam{Params: []string{"id"}}
 	}
 
-	return h.orch.RetryQuarantine(ctx, id)
+	res, err := h.orch.RetryQuarantine(ctx, id)
+	if err != nil {
+		return nil, apierr.Map(err, "run", ctx.PathParam("id"))
+	}
+
+	return res, nil
 }

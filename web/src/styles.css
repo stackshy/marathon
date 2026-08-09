@@ -302,6 +302,7 @@ a { color: var(--accent); text-decoration: none; }
 }
 .speed input[type="range"]:focus-visible { box-shadow: 0 0 0 3px var(--accent-ring); }
 .auto-chip { font-size: 9px; font-weight: 800; letter-spacing: 0.6px; padding: 1px 6px; border-radius: 5px; background: var(--good-weak); color: var(--good); margin-left: 6px; vertical-align: 1px; }
+.reconnect-chip { font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--warn-weak); color: var(--warn); border: 1px solid var(--warn-border); }
 
 .controls { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; align-items: center; }
 .done-note { color: var(--good); font-weight: 550; font-size: 13.5px; }
