@@ -22,8 +22,12 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
   const [speed, setSpeed] = useState<number | null>(null);
   const [speedMax, setSpeedMax] = useState(100000);
   const [adaptive, setAdaptive] = useState(false);
+  const [conn, setConn] = useState<"connecting" | "live" | "reconnecting">("connecting");
   const last = useRef<{ t: number; processed: number } | null>(null);
   const speedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // Clear a pending slider-debounce timer on unmount (avoid setState-after-unmount).
+  useEffect(() => () => { if (speedTimer.current) clearTimeout(speedTimer.current); }, []);
 
   // Load the task's current throttle to initialize the slider.
   useEffect(() => {
@@ -48,24 +52,28 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
 
   useEffect(() => {
     api.getRun(runId).then(setRun).catch(() => {});
-    const ws = liveSocket(runId, (p: Progress) => {
-      if (!p) return;
-      setRun((prev) => ({ ...(prev as Run), ...p, id: p.run_id }));
-      const now = Date.now();
-      if (last.current) {
-        const dt = (now - last.current.t) / 1000;
-        if (dt > 0.05) {
-          const rps = Math.max(0, (p.rows_processed - last.current.processed) / dt);
-          setRate(rps);
-          setHistory((h) => [...h.slice(-79), rps]);
+    const close = liveSocket(
+      runId,
+      (p: Progress) => {
+        if (!p) return;
+        setRun((prev) => ({ ...(prev as Run), ...p, id: p.run_id }));
+        const now = Date.now();
+        if (last.current) {
+          const dt = (now - last.current.t) / 1000;
+          if (dt > 0.05) {
+            const rps = Math.max(0, (p.rows_processed - last.current.processed) / dt);
+            setRate(rps);
+            setHistory((h) => [...h.slice(-79), rps]);
+            last.current = { t: now, processed: p.rows_processed };
+          }
+        } else {
           last.current = { t: now, processed: p.rows_processed };
         }
-      } else {
-        last.current = { t: now, processed: p.rows_processed };
-      }
-      if (["succeeded", "failed", "killed"].includes(p.state)) loadSecondary();
-    });
-    return () => ws.close();
+        if (["succeeded", "failed", "killed"].includes(p.state)) loadSecondary();
+      },
+      setConn
+    );
+    return () => close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId]);
 
@@ -98,6 +106,14 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
     }
   };
 
+  if (!Number.isFinite(runId)) {
+    return (
+      <div className="content">
+        <div className="notice err">Invalid run id.</div>
+        <button className="btn" style={{ marginTop: 12 }} onClick={onBack}>← Back to tasks</button>
+      </div>
+    );
+  }
   if (!run) return <div className="content">Loading run {runId}…</div>;
   const q = Array.isArray(quarantine) ? quarantine : [];
   const ev = Array.isArray(events) ? events : [];
@@ -117,6 +133,9 @@ export function RunLive({ runId, onBack }: { runId: number; onBack: () => void }
           <div className="sub">Live execution console</div>
         </div>
         <div className="spacer" />
+        {active && conn !== "live" && (
+          <span className="reconnect-chip">{conn === "connecting" ? "Connecting…" : "Reconnecting…"}</span>
+        )}
         <Badge state={run.state} />
       </header>
 

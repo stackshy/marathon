@@ -67,25 +67,59 @@ export const api = {
     }),
 };
 
-// liveSocket opens the progress websocket and performs the {run_id} handshake.
+export type LiveStatus = "connecting" | "live" | "reconnecting";
+
+// liveSocket opens the progress websocket, performs the {run_id} handshake, and
+// transparently reconnects if the connection drops (server restart, network
+// blip) with a capped backoff. Returns a close() to stop for good. onStatus
+// lets the UI show a "reconnecting" indicator instead of silently freezing.
 export function liveSocket(
   runId: number,
-  onMessage: (p: import("./types").Progress) => void
-): WebSocket {
+  onMessage: (p: import("./types").Progress) => void,
+  onStatus?: (s: LiveStatus) => void
+): () => void {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/runs/${runId}/live`);
-  ws.onopen = () => ws.send(JSON.stringify({ run_id: runId }));
-  ws.onmessage = (ev) => {
-    try {
-      const p = JSON.parse(ev.data);
-      // The server can emit a `null` frame (e.g. an empty handshake result);
-      // only forward well-formed progress objects.
-      if (p && typeof p === "object" && "run_id" in p) {
-        onMessage(p as import("./types").Progress);
+  let ws: WebSocket | null = null;
+  let closed = false;
+  let attempt = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const connect = () => {
+    if (closed) return;
+    onStatus?.(attempt === 0 ? "connecting" : "reconnecting");
+    ws = new WebSocket(`${proto}://${location.host}/runs/${runId}/live`);
+
+    ws.onopen = () => {
+      attempt = 0;
+      onStatus?.("live");
+      ws?.send(JSON.stringify({ run_id: runId }));
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const p = JSON.parse(ev.data);
+        if (p && typeof p === "object" && "run_id" in p) {
+          onMessage(p as import("./types").Progress);
+        }
+      } catch {
+        /* ignore malformed frame */
       }
-    } catch {
-      /* ignore malformed frame */
-    }
+    };
+    ws.onclose = () => {
+      if (closed) return;
+      // Reconnect with backoff: 0.5s, 1s, 2s, … capped at 10s.
+      const delay = Math.min(10000, 500 * 2 ** attempt);
+      attempt++;
+      onStatus?.("reconnecting");
+      retryTimer = setTimeout(connect, delay);
+    };
+    ws.onerror = () => ws?.close();
   };
-  return ws;
+
+  connect();
+
+  return () => {
+    closed = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    ws?.close();
+  };
 }
