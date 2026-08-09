@@ -81,6 +81,12 @@ func (r *Runner) WithProgress(fn ProgressFunc) *Runner {
 	return r
 }
 
+// SetRate changes the throttle rate (rows/sec, 0 = unlimited) of a running
+// runner, live. Used by the dashboard speed slider.
+func (r *Runner) SetRate(rowsPerSec int) {
+	r.bucket.SetRate(rowsPerSec)
+}
+
 // Run blocks until the run reaches a terminal state or ctx is canceled.
 func (r *Runner) Run(ctx context.Context) {
 	if err := r.run(ctx); err != nil {

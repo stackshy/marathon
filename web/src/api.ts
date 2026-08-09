@@ -38,6 +38,11 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ action }),
     }),
+  setSpeed: (id: number, rate: number) =>
+    call<Run>(`/runs/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ action: "speed", rate }),
+    }),
   events: (id: number) => call<RunEvent[]>(`/runs/${id}/events`),
   quarantine: (id: number) =>
     call<QuarantinedRow[]>(`/runs/${id}/quarantine`),

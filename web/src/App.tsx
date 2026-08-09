@@ -19,7 +19,10 @@ function initialView(): View {
 
 export function App() {
   const [view, setView] = useState<View>(initialView);
-  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem("marathon-theme") as Theme) || "light");
+  const [theme, setTheme] = useState<Theme>(() => {
+    const p = new URLSearchParams(location.search).get("theme");
+    return (p as Theme) || (localStorage.getItem("marathon-theme") as Theme) || "light";
+  });
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;

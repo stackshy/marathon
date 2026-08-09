@@ -94,9 +94,11 @@ func (h *Handler) Get(ctx *gofr.Context) (any, error) {
 
 type controlRequest struct {
 	Action string `json:"action"`
+	Rate   *int64 `json:"rate"` // for action "speed": new rows/sec, 0 = unlimited
 }
 
-// Control handles PATCH /runs/{id} with {"action": "pause"|"resume"|"kill"}.
+// Control handles PATCH /runs/{id} with {"action": "pause"|"resume"|"kill"} or
+// {"action": "speed", "rate": N} to change the throttle live.
 func (h *Handler) Control(ctx *gofr.Context) (any, error) {
 	id, err := strconv.ParseInt(ctx.PathParam("id"), 10, 64)
 	if err != nil {
@@ -106,6 +108,19 @@ func (h *Handler) Control(ctx *gofr.Context) (any, error) {
 	var req controlRequest
 	if err := ctx.Bind(&req); err != nil {
 		return nil, gofrhttp.ErrorInvalidParam{Params: []string{"body"}}
+	}
+
+	if req.Action == "speed" {
+		if req.Rate == nil {
+			return nil, gofrhttp.ErrorInvalidParam{Params: []string{"rate"}}
+		}
+
+		run, err := h.orch.SetSpeed(ctx, id, *req.Rate)
+		if err != nil {
+			return nil, err
+		}
+
+		return toStatus(run), nil
 	}
 
 	run, err := h.orch.Control(ctx, id, req.Action)

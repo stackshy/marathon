@@ -38,9 +38,16 @@ var (
 	ErrUnknownAction = errors.New("unknown action (want pause, resume, or kill)")
 )
 
+// activeRun is a runner live in this process: its cancel func and the runner
+// itself (so we can adjust its throttle).
+type activeRun struct {
+	cancel context.CancelFunc
+	runner *engine.Runner
+}
+
 type Orchestrator struct {
 	mu     sync.Mutex
-	active map[int64]context.CancelFunc // runID → cancel
+	active map[int64]*activeRun // runID → live runner
 
 	hub *stream.Hub
 	rdb *redis.Client // non-nil enables fleet (lease) mode
@@ -54,7 +61,7 @@ type Orchestrator struct {
 // New builds a solo-mode orchestrator (control plane + embedded sequential runner).
 func New(hub *stream.Hub) *Orchestrator {
 	return &Orchestrator{
-		active: make(map[int64]context.CancelFunc),
+		active: make(map[int64]*activeRun),
 		hub:    hub,
 	}
 }
@@ -368,13 +375,43 @@ func (o *Orchestrator) ScheduleTick(ctx *gofr.Context) {
 	}
 }
 
+// SetSpeed changes a run's throttle rate live (rows/sec, 0 = unlimited). It
+// adjusts the running runner's token bucket immediately (solo mode) and
+// persists the rate on the task so it survives reconnects and reloads.
+func (o *Orchestrator) SetSpeed(ctx *gofr.Context, runID, rate int64) (models.Run, error) {
+	if rate < 0 {
+		rate = 0
+	}
+
+	run, err := o.runs.Get(ctx, ctx.SQL, runID)
+	if err != nil {
+		return models.Run{}, err
+	}
+
+	if err := o.tasks.SetRate(ctx, ctx.SQL, run.TaskID, int(rate)); err != nil {
+		return models.Run{}, err
+	}
+
+	o.mu.Lock()
+	if a, ok := o.active[runID]; ok && a.runner != nil {
+		a.runner.SetRate(int(rate))
+	}
+	o.mu.Unlock()
+
+	if err := o.events.Append(ctx, ctx.SQL, runID, "api", "run.speed", fmt.Sprintf("%d rows/sec", rate)); err != nil {
+		ctx.Logger.Errorf("run %d: audit write failed: %v", runID, err)
+	}
+
+	return o.runs.Get(ctx, ctx.SQL, runID)
+}
+
 // Shutdown cancels all live runners (used on process exit).
 func (o *Orchestrator) Shutdown() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
-	for _, cancel := range o.active {
-		cancel()
+	for _, a := range o.active {
+		a.cancel()
 	}
 }
 
@@ -387,12 +424,13 @@ func (o *Orchestrator) spawn(c *container.Container, task models.Task, runID int
 	}
 
 	runCtx, cancel := context.WithCancel(context.Background())
-	o.active[runID] = cancel
 
 	runner := engine.NewRunner(c.SQL, c.Logger, task, runID)
 	if o.hub != nil {
 		runner.WithProgress(o.hub.Publish)
 	}
+
+	o.active[runID] = &activeRun{cancel: cancel, runner: runner}
 
 	go func() {
 		defer func() {
@@ -419,7 +457,7 @@ func (o *Orchestrator) cancel(runID int64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
-	if cancel, ok := o.active[runID]; ok {
-		cancel()
+	if a, ok := o.active[runID]; ok {
+		a.cancel()
 	}
 }
