@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MARATHON — data operations control</title>
+    <script>
+      // Apply saved theme before paint to avoid a flash.
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem("marathon-theme") || "light";
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
