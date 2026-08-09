@@ -60,19 +60,34 @@ func (q *Queue) key(suffix string) string {
 	return fmt.Sprintf("mara:run:%d:%s", q.runID, suffix)
 }
 
+// enqueueChunk bounds how many RPUSH commands go in one pipeline, so publishing
+// a large lease set doesn't build one huge Redis transaction.
+const enqueueChunk = 1000
+
 // Enqueue publishes all leases for the run and seals it (no more will be added).
 // Sealing lets workers distinguish "queue momentarily empty" from "run done".
+// Leases are pushed in chunks to keep each Redis round-trip bounded.
 func (q *Queue) Enqueue(ctx context.Context, leases []Lease) error {
-	pipe := q.rdb.TxPipeline()
+	for start := 0; start < len(leases); start += enqueueChunk {
+		end := start + enqueueChunk
+		if end > len(leases) {
+			end = len(leases)
+		}
 
-	for _, l := range leases {
-		pipe.RPush(ctx, q.key("pending"), l.encode())
+		pipe := q.rdb.Pipeline()
+		for _, l := range leases[start:end] {
+			pipe.RPush(ctx, q.key("pending"), l.encode())
+		}
+
+		if _, err := pipe.Exec(ctx); err != nil {
+			return fmt.Errorf("enqueue leases: %w", err)
+		}
 	}
 
-	pipe.Set(ctx, q.key("sealed"), "1", 0)
-
-	if _, err := pipe.Exec(ctx); err != nil {
-		return fmt.Errorf("enqueue leases: %w", err)
+	// Seal only after every lease is enqueued, so a worker never sees an empty
+	// pending list as "drained" mid-publish.
+	if err := q.rdb.Set(ctx, q.key("sealed"), "1", 0).Err(); err != nil {
+		return fmt.Errorf("seal queue: %w", err)
 	}
 
 	return nil
@@ -117,6 +132,34 @@ func (q *Queue) Complete(ctx context.Context, l Lease) error {
 	}
 
 	return nil
+}
+
+// Requeue returns a lease to pending after the owning worker failed to process
+// it (e.g. target unreachable), and bumps the failure counter. Another worker
+// will retry it; the monitor uses the failure counter to detect a run that is
+// failing with no forward progress.
+func (q *Queue) Requeue(ctx context.Context, l Lease) error {
+	pipe := q.rdb.TxPipeline()
+	pipe.LRem(ctx, q.key("processing"), 1, l.encode())
+	pipe.RPush(ctx, q.key("pending"), l.encode())
+	pipe.ZRem(ctx, q.key("hb"), l.encode())
+	pipe.Incr(ctx, q.key("fail"))
+
+	if _, err := pipe.Exec(ctx); err != nil {
+		return fmt.Errorf("requeue failed lease: %w", err)
+	}
+
+	return nil
+}
+
+// Fails returns the cumulative lease-failure count for the run.
+func (q *Queue) Fails(ctx context.Context) (int64, error) {
+	n, err := q.rdb.Get(ctx, q.key("fail")).Int64()
+	if err == redis.Nil {
+		return 0, nil
+	}
+
+	return n, err
 }
 
 // Reap requeues leases whose heartbeat is older than the cutoff — the
@@ -176,25 +219,50 @@ func (q *Queue) Drained(ctx context.Context) (bool, error) {
 func (q *Queue) Cleanup(ctx context.Context) error {
 	return q.rdb.Del(ctx,
 		q.key("pending"), q.key("processing"), q.key("hb"),
-		q.key("sealed"), q.key("done"),
+		q.key("sealed"), q.key("done"), q.key("fail"),
 	).Err()
 }
 
-// PlanLeases divides [minID, maxID] into leases of the given stride.
+// MaxLeases caps how many leases a single run is split into, regardless of how
+// large or sparse the key space is. This bounds memory and the Redis enqueue
+// fan-out; each lease just covers a wider id range (workers sub-batch within).
+const MaxLeases = 100_000
+
+// PlanLeases divides [minID, maxID] into at most MaxLeases leases. It widens the
+// stride when the key space is huge or sparse (e.g. snowflake ids up to 10^18)
+// and is overflow-safe near math.MaxInt64, so it can never build billions of
+// leases or spin forever.
 func PlanLeases(minID, maxID, stride int64) []Lease {
+	if maxID < minID {
+		return nil
+	}
+
 	if stride <= 0 {
 		stride = 1
 	}
 
-	var leases []Lease
+	// Widen the stride so the lease count can't exceed MaxLeases. float64 avoids
+	// int64 overflow on very wide spans; the hard loop cap below is the backstop.
+	spanF := float64(maxID) - float64(minID) + 1
+	if spanF/float64(stride) > float64(MaxLeases) {
+		stride = int64(spanF/float64(MaxLeases)) + 1
+	}
 
-	for lo := minID; lo <= maxID; lo += stride {
+	leases := make([]Lease, 0, MaxLeases+1)
+
+	for lo := minID; len(leases) <= MaxLeases; {
 		hi := lo + stride - 1
-		if hi > maxID {
+		if hi < lo || hi > maxID { // overflow (wrapped) or past the end
 			hi = maxID
 		}
 
 		leases = append(leases, Lease{Lo: lo, Hi: hi})
+
+		if hi >= maxID {
+			break // full coverage reached
+		}
+
+		lo = hi + 1
 	}
 
 	return leases
